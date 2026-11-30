@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- A new RemCTL icon: a smiling checkbox with a green check, in the same family as the other Capability Hosts. It is made in Icon Composer (`assets/RemCTL.icon`); `assets/remctl.icns` and the PNG icons for the MCP server, the permissions window, and the plugin are exported from it.
+
 ## 2.7.1 — 2026-11-28
 
 ### New
