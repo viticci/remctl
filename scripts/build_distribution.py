@@ -127,7 +127,12 @@ def prepared_runtime(archive: Path, pin: dict, signing: dict, release: bool, cac
                     magic = handle.read(4)
                 if magic in MACH_MAGIC:
                     sign(path, signing, release, executable=True)
-        runtime.rename(prepared)
+        try:
+            runtime.rename(prepared)
+        except OSError:
+            # Another build with the same inputs published first; use its tree.
+            if not prepared.is_dir():
+                raise
     return prepared
 
 

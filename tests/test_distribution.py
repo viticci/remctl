@@ -155,6 +155,30 @@ class RuntimeArchiveTests(unittest.TestCase):
             self.assertEqual(manifests[0], manifests[1])
             self.assertNotIn("bin/pip3", manifests[0])
 
+    def test_a_build_that_loses_the_cache_race_uses_the_winner(self):
+        # Two builds start with an empty cache; the other one publishes first.
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "runtime.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                entry = tarfile.TarInfo("python/bin/python3.13")
+                entry.size, entry.mode = 6, 0o755
+                tar.addfile(entry, io.BytesIO(b"binary"))
+            pin, signing, cache = {"sha256": "pin"}, {"identity": "ABC"}, Path(directory) / "cache"
+            original_extract = distribution.extract_runtime
+            def extract_after_the_winner(archive_path, destination):
+                winner = original_extract(archive_path, Path(directory) / "winner")
+                inputs = [distribution.RUNTIME_FORMAT, "pin", "ABC", None, False]
+                key = hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:16]
+                shutil.copytree(winner, cache / "runtimes" / key, symlinks=True)
+                return original_extract(archive_path, destination)
+            distribution.extract_runtime = extract_after_the_winner
+            try:
+                prepared = distribution.prepared_runtime(archive, pin, signing, False, cache)
+            finally:
+                distribution.extract_runtime = original_extract
+            self.assertEqual((prepared / "bin/python3.13").read_bytes(), b"binary")
+            self.assertEqual([path.name for path in (cache / "runtimes").iterdir()], [prepared.name])
+
 
 FAKE_SEARCH_LIST = """#!/bin/sh
 # Fake `security list-keychains -d user [-s KEYCHAIN...]` backed by a file.
