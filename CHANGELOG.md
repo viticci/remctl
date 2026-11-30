@@ -6,6 +6,10 @@
 
 - A new RemCTL icon: a smiling checkbox with a green check, in the same family as the other Capability Hosts. It is made in Icon Composer (`assets/RemCTL.icon`); `assets/remctl.icns` and the PNG icons for the MCP server, the permissions window, and the plugin are exported from it.
 
+### Fixes
+
+- Building RemCTL from source no longer asks for your Mac password on every install. Each build signed its bundled Python again, and since no two signatures are alike, every build got a new runtime ID and another copy under `/Library/RemCTL/Python`. Builds now reuse one signed runtime per Python release and certificate (cached in `.build/downloads/runtimes`), so the ID changes only when Python or the certificate does.
+
 ## 2.7.1 — 2026-11-28
 
 ### New

@@ -94,6 +94,43 @@ def runtime_archive(architecture: str, cache: Path) -> tuple[Path, dict]:
     return archive, config
 
 
+# Part of the prepared runtime's cache key. Raise it when `prepared_runtime`
+# changes what it does to the interpreter tree.
+RUNTIME_FORMAT = 1
+
+
+def prepared_runtime(archive: Path, pin: dict, signing: dict, release: bool, cache: Path) -> Path:
+    """The trimmed and signed interpreter, built once and then reused.
+
+    No two signatures are byte-for-byte alike, and the protected runtime's ID is
+    a hash of its files. Signing it again for every build gave every build a new
+    ID: an administrator password on each install and another copy under
+    /Library/RemCTL/Python. Builds that share an archive and a certificate now
+    share this tree, so the ID changes only when Python or the certificate does.
+    """
+    inputs = [RUNTIME_FORMAT, pin["sha256"], signing["identity"], signing.get("keychain"), release]
+    prepared = cache / "runtimes" / hashlib.sha256(json.dumps(inputs).encode()).hexdigest()[:16]
+    if prepared.exists():
+        return prepared
+    prepared.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".runtime-", dir=prepared.parent) as temporary:
+        runtime = extract_runtime(archive, Path(temporary))
+        # pip, idle and config scripts are development tools with build-machine
+        # shebangs. Ship only the interpreter entry points in this code directory.
+        for path in (runtime / "bin").iterdir():
+            if path.name not in {"python", "python3", "python3.13"}:
+                path.unlink()
+        # Sign Mach-O leaves explicitly; --deep is reserved for verification.
+        for path in sorted(runtime.rglob("*")):
+            if path.is_file() and not path.is_symlink():
+                with path.open("rb") as handle:
+                    magic = handle.read(4)
+                if magic in MACH_MAGIC:
+                    sign(path, signing, release, executable=True)
+        runtime.rename(prepared)
+    return prepared
+
+
 def tree_manifest(root: Path) -> dict:
     entries = {}
     for path in sorted(root.rglob("*")):
@@ -157,16 +194,10 @@ def build(output: Path, signing: dict, release: bool, cache: Path, architecture:
     client = resources / "Client"
     for directory in (native, helpers, client, app / "Contents/Frameworks"):
         directory.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(prefix="remctl-python-") as temporary:
-        python_tree = extract_runtime(archive, Path(temporary))
-        shutil.move(str(python_tree), app / "Contents/Resources/Python")
     runtime = app / "Contents/Resources/Python"
+    pin = config["architectures"][architecture]
+    shutil.copytree(prepared_runtime(archive, pin, signing, release, cache), runtime, symlinks=True)
     python = runtime / "bin/python3.13"
-    # pip, idle and config scripts are development tools with build-machine
-    # shebangs. Ship only the interpreter entry points in this code directory.
-    for path in (runtime / "bin").iterdir():
-        if path.name not in {"python", "python3", "python3.13"}:
-            path.unlink()
     # Bytecode must match the interpreter that is actually shipped.
     run(python, "-B", "-I", "-S", ROOT / "scripts/build_capability_archive.py", "--source-root", ROOT,
         "--output", output / "capability.pyz", "--manifest-output", output / "archive-manifest.json")
@@ -182,13 +213,6 @@ def build(output: Path, signing: dict, release: bool, cache: Path, architecture:
     run("swiftc", "-target", target, "-O", "-framework", "AppKit", "-framework", "Foundation", ROOT / "remctl-permissions.swift", "-o", client / "remctl-permissions")
     run("swiftc", "-target", target, ROOT / "scripts/render_list_badges.swift", "-o", client / "remctl-list-artwork")
     run(client / "remctl-list-artwork", ROOT / "remctl", client / "remctl-list-symbols.json")
-    # Sign Mach-O leaves explicitly; --deep is reserved for verification.
-    for path in sorted(runtime.rglob("*")):
-        if path.is_file() and not path.is_symlink():
-            with path.open("rb") as handle:
-                magic = handle.read(4)
-            if magic in MACH_MAGIC:
-                sign(path, signing, release, executable=True)
     manifest = json.dumps(tree_manifest(runtime), sort_keys=True, separators=(",", ":")).encode() + b"\n"
     (resources / "python-manifest.json").write_bytes(manifest)
     runtime_id = hashlib.sha256(manifest).hexdigest()

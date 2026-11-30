@@ -125,6 +125,36 @@ class RuntimeArchiveTests(unittest.TestCase):
             (root / "bin/python3.13").write_text("changed")
             self.assertNotEqual(before, distribution.tree_manifest(root))
 
+    def test_two_builds_share_one_signed_runtime(self):
+        # A real signature differs on every run; the fake one does too. Builds
+        # must still agree on the runtime ID, or each install needs sudo again.
+        signed = []
+        def fake_sign(path, signing, release, **_):
+            signed.append(path.name)
+            with path.open("ab") as handle:
+                handle.write(os.urandom(8))
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "runtime.tar.gz"
+            with tarfile.open(archive, "w:gz") as tar:
+                for name, data in (("python/bin/python3.13", b"\xcf\xfa\xed\xfe binary"), ("python/bin/pip3", b"#!/bin/sh")):
+                    entry = tarfile.TarInfo(name)
+                    entry.size, entry.mode = len(data), 0o755
+                    tar.addfile(entry, io.BytesIO(data))
+            pin, signing, cache = {"sha256": "pin"}, {"identity": "ABC"}, Path(directory) / "cache"
+            original = distribution.sign
+            distribution.sign = fake_sign
+            try:
+                manifests = []
+                for build in ("one", "two"):
+                    runtime = Path(directory) / build
+                    shutil.copytree(distribution.prepared_runtime(archive, pin, signing, False, cache), runtime, symlinks=True)
+                    manifests.append(distribution.tree_manifest(runtime))
+            finally:
+                distribution.sign = original
+            self.assertEqual(signed, ["python3.13"])
+            self.assertEqual(manifests[0], manifests[1])
+            self.assertNotIn("bin/pip3", manifests[0])
+
 
 FAKE_SEARCH_LIST = """#!/bin/sh
 # Fake `security list-keychains -d user [-s KEYCHAIN...]` backed by a file.
