@@ -15,6 +15,7 @@ These are dated engineering records: audits, reviews, and the evidence behind ea
 | [2.1.0 validation](release-2.1.0-validation.md) | The Claude Code plugin, the completed-search fix (#54), and plugin-aware installs |
 | [2.2.0 validation](release-2.2.0-validation.md) | No Priority, performance and date fixes, notarized download, and installed acceptance |
 | [2.2.1 validation](release-2.2.1-validation.md) | The three contributor fixes, verified 1.7.1 upgrades, notarized download, and installed acceptance |
+| [2.7.3 validation](release-2.7.3-validation.md) | The client folder layout and location reuse for #86, project MCP connections for #87, review, notarized download, and installed acceptance |
 | [2.7.2 validation](release-2.7.2-validation.md) | The dark-widget fix for #85, three older widget fixes, the source-build runtime cache, the new icon, notarized download, and installed acceptance |
 | [2.7.1 validation](release-2.7.1-validation.md) | Messaging contacts by name, the optional Contacts permission, the workspace section fix, review, notarized download, and live acceptance |
 | [2.7.0 validation](release-2.7.0-validation.md) | Rich-link replacement (#79), leaving sections (#81), smart-list boards (#82), the messaging trigger (#83), install recovery (#84), review, notarized download, and live acceptance in Reminders.app |
