@@ -1118,6 +1118,20 @@ class WidgetContractTests(unittest.TestCase):
         raw = [byte for byte in self.widget.encode("utf-8") if byte < 0x20 and byte not in (9, 10)]
         self.assertEqual(raw, [], "raw control bytes break the HTML parser (NUL becomes U+FFFD inside a regex)")
 
+    def test_color_scheme_is_declared_on_the_root_only(self):
+        # Chromium paints an opaque canvas behind an iframe whose root scheme differs
+        # from the host's, so a scheme set below the root left a white box in dark hosts (#85).
+        style = re.sub(r"/\*.*?\*/", "", self.widget.split("<style>", 1)[1].split("</style>", 1)[0], flags=re.S)
+        declared = {
+            selector.strip(): value.strip()
+            for selector, value in re.findall(r"([^{}]+)\{[^{}]*?color-scheme:\s*([^;}]+)", style)
+        }
+        self.assertEqual(declared, {
+            ":root": "light dark",
+            ':root[data-rw-theme="dark"]': "dark",
+            ':root[data-rw-theme="light"]': "light",
+        })
+
     def test_widget_speaks_the_apps_lifecycle_and_reads_result_hints(self):
         for token in (
             '"2026-01-26"', '"ui/initialize"', '"ui/notifications/initialized"', '"ui/notifications/tool-input"',

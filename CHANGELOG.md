@@ -9,6 +9,10 @@
 ### Fixes
 
 - Building RemCTL from source no longer asks for your Mac password on every install. Each build signed its bundled Python again, and since no two signatures are alike, every build got a new runtime ID and another copy under `/Library/RemCTL/Python`. Builds now reuse one signed runtime per Python release and certificate (cached in `.build/downloads/runtimes`), so the ID changes only when Python or the certificate does. Deleting that cache costs one more password prompt on the next install. Two builds that start at once with an empty cache share one runtime instead of one of them failing.
+- The reminders widget no longer shows as a white box in dark Claude desktop (#85). The browser paints a solid background behind an embedded page whose color scheme differs from the page around it, and the widget declared its scheme below the page root, so the root stayed light. The root now follows the host's theme. The table's header row also lost its own background, which showed as a darker strip in dark mode.
+- In hosts that open links for the widget, such as Claude desktop, a reminder's link shows as a plain link again instead of a full-width gray button.
+- The widget's Rename field no longer runs under its Rename button, and it narrows to fit small widgets.
+- When a host stops reporting a theme, the widget follows the system appearance again instead of keeping the last theme.
 
 ## 2.7.1 — 2026-11-28
 
