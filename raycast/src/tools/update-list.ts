@@ -1,6 +1,5 @@
 import type { Tool } from "@raycast/api";
 import { listTarget, opt } from "../lib/argv";
-import { privateColor } from "../lib/format";
 import { confirmWrite, write } from "../lib/tools";
 
 type Input = {
@@ -33,7 +32,7 @@ export default async function tool(input: Input) {
   const results: unknown[] = [];
   const appearance = [
     ...opt("--new-name", input.newName),
-    ...opt("--color", privateColor(input.color)),
+    ...opt("--color", input.color),
     ...opt("--emoji", input.emoji),
     ...opt("--symbol", input.symbol),
     ...(input.groceries === true ? ["--groceries"] : input.groceries === false ? ["--standard"] : []),

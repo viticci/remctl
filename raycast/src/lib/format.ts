@@ -114,11 +114,7 @@ export function hostOf(url: string) {
   }
 }
 
-/**
- * Reminders' named list colors, as RemCTL defines them (LIST_COLOR_MAP).
- * RemCTL 2.7.2's private writes can fail with a color name ("Couldn't communicate
- * with a helper application") but take the same color as hex, so private paths send hex.
- */
+/** Reminders' named list colors, as RemCTL defines them (LIST_COLOR_MAP). */
 export const LIST_COLORS: { name: string; hex: string }[] = [
   { name: "red", hex: "#FF2968" },
   { name: "orange", hex: "#FF8D28" },
@@ -131,12 +127,6 @@ export const LIST_COLORS: { name: string; hex: string }[] = [
   { name: "cyan", hex: "#5AC8FA" },
   { name: "teal", hex: "#30B0C7" },
 ];
-
-/** A color for a private write: named colors become their hex; hex passes through. */
-export function privateColor(color?: string) {
-  if (!color) return undefined;
-  return LIST_COLORS.find((item) => item.name === color.toLowerCase())?.hex ?? color;
-}
 
 /** Time-based alerts. A location alarm also shows up as a zero-offset relative alarm; that one belongs to the location. */
 export function timeAlarms(reminder: Reminder) {

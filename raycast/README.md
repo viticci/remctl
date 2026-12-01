@@ -2,7 +2,7 @@
 
 Apple Reminders in Raycast, with everything RemCTL can do: sections, synced tags, subtasks, smart lists, templates, urgent reminders, and an AI that can use all of it.
 
-It needs RemCTL 2.7 or later, installed and set up (`remctl doctor` says ready). The extension never touches Reminders itself: every read and write goes through the `remctl` command and its signed Capability Host.
+It needs RemCTL 2.8 or later, installed and set up (`remctl doctor` says ready). The extension never touches Reminders itself: every read and write goes through the `remctl` command and its signed Capability Host.
 
 ## Try it
 

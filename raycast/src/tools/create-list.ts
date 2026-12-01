@@ -1,6 +1,5 @@
 import type { Tool } from "@raycast/api";
 import { opt } from "../lib/argv";
-import { privateColor } from "../lib/format";
 import { confirmWrite, write } from "../lib/tools";
 
 type Input = {
@@ -35,7 +34,7 @@ export default async function tool(input: Input) {
   );
   return write([
     "list-create",
-    ...opt("--color", needsPrivate ? privateColor(input.color) : input.color),
+    ...opt("--color", input.color),
     ...(needsPrivate ? ["--private"] : []),
     ...opt("--emoji", input.emoji),
     ...opt("--symbol", input.symbol),

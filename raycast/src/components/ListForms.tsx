@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { withToast } from "../lib/actions";
 import { listTarget, opt } from "../lib/argv";
 import { ensureBadges, badgePath, symbolNames } from "../lib/artwork";
-import { LIST_COLORS, privateColor } from "../lib/format";
+import { LIST_COLORS } from "../lib/format";
 import { privateFeaturesEnabled, remctl } from "../lib/remctl";
 import { mutate, useSnapshot } from "../lib/store";
 import type { ReminderList, SmartList } from "../lib/types";
@@ -49,7 +49,7 @@ export function ListForm({ list }: { list?: ReminderList }) {
       ...(v.badge && v.badge !== "emoji" ? opt("--symbol", v.badge) : []),
       ...(v.badge === "emoji" && v.emoji.trim() ? opt("--emoji", v.emoji.trim()) : []),
     ];
-    const appearance = [...opt("--color", privateColor(v.color || undefined)), ...badgeArgs];
+    const appearance = [...colorArgs, ...badgeArgs];
     const toast = await showToast({ style: Toast.Style.Animated, title: list ? "Saving list…" : "Creating list…" });
     try {
       if (!list) {
@@ -57,7 +57,7 @@ export function ListForm({ list }: { list?: ReminderList }) {
         await mutate(() =>
           remctl([
             "list-create",
-            ...(needsPrivate ? opt("--color", privateColor(v.color)) : colorArgs),
+            ...colorArgs,
             ...badgeArgs,
             ...(needsPrivate ? ["--private"] : []),
             ...(v.groceries ? ["--groceries"] : []),
@@ -257,10 +257,7 @@ export function SmartListForm({ smart }: { smart?: SmartList }) {
         ...opt("--time", v.time || undefined),
         ...opt("--include-list-id", v.includeList || undefined),
       ];
-      const appearance = [
-        ...opt("--color", privateColor(v.color || undefined)),
-        ...opt("--emoji", v.emoji?.trim() || undefined),
-      ];
+      const appearance = [...opt("--color", v.color || undefined), ...opt("--emoji", v.emoji?.trim() || undefined)];
       // An edit may change only the appearance; RemCTL rejects --match without filters.
       if (!filters.length && !(smart && appearance.length)) {
         await showToast({ style: Toast.Style.Failure, title: "Choose at least one filter" });

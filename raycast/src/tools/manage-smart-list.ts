@@ -1,6 +1,5 @@
 import type { Tool } from "@raycast/api";
 import { opt } from "../lib/argv";
-import { privateColor } from "../lib/format";
 import { confirmDestructive, confirmWrite, write } from "../lib/tools";
 
 type Input = {
@@ -74,7 +73,7 @@ export default async function tool(input: Input) {
     ...opt("--time", input.time),
     ...opt("--include-list", input.includeList),
   ];
-  const appearance = [...opt("--color", privateColor(input.color)), ...opt("--emoji", input.emoji)];
+  const appearance = [...opt("--color", input.color), ...opt("--emoji", input.emoji)];
   // RemCTL refuses --match without a filter; an appearance-only edit leaves the filter as it is.
   const match = filters.length ? opt("--match", input.match) : [];
   return write([

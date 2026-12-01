@@ -89,23 +89,9 @@ function parseJSON(text: string): unknown {
 
 /**
  * Run remctl with exact argv items (no shell). Never throws for a nonzero exit.
- * The Capability Host refuses a 17th concurrent client with `broker_busy` before it
- * reads the request, so nothing ran and a short retry is safe, writes included.
+ * RemCTL itself retries while its Capability Host is busy.
  */
-export async function runRemctl(
-  args: string[],
-  options: { input?: string; timeoutMs?: number } = {},
-): Promise<RunResult> {
-  let result = await runOnce(args, options);
-  for (const delay of [150, 400, 1000]) {
-    if (result.exitCode === 0 || !result.stderr.includes("broker_busy")) break;
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    result = await runOnce(args, options);
-  }
-  return result;
-}
-
-function runOnce(args: string[], options: { input?: string; timeoutMs?: number }): Promise<RunResult> {
+export function runRemctl(args: string[], options: { input?: string; timeoutMs?: number } = {}): Promise<RunResult> {
   const { python, script } = resolveRemctl();
   const argv = args.includes("--json") ? args : [...args, "--json"];
   return new Promise((resolve, reject) => {
