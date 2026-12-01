@@ -300,6 +300,15 @@ class LiveMatrix:
         self.assert_true(edited.get("badge", {}).get("emoji") == "\U0001f4cc", "edited emoji badge did not persist")
         self.record("list-edit rename color and emoji", "passed", renamed)
 
+        # ReminderKit refuses these names as symbolic private colors, so RemCTL sends their hex.
+        for color, expected in (("cyan", "#5AC8FA"), ("gray", "#5B626A"), ("teal", "#30B0C7")):
+            self.json_command(["list-edit", renamed, "--private", "--color", color, "--json"])
+            persisted = self.retry(
+                lambda: ((self.list_named(renamed) or {}).get("color") or {}).get("hex", "").upper() == expected
+            )
+            self.assert_true(persisted, f"private list-edit did not persist {color} as {expected}")
+        self.record("list-edit private cyan, gray, and teal", "passed", renamed)
+
         self.json_command(["list-pin", renamed, "--private", "--json"])
         pinned = self.retry(lambda: self.list_named(renamed) and self.list_named(renamed).get("pinned"))
         self.assert_true(bool(pinned), "list-pin did not persist")

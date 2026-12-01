@@ -778,11 +778,11 @@ static NSString *normalizedColorName(NSString *value) {
 static REMColor *makeREMColor(NSString *value) {
     NSString *name = normalizedColorName(value);
     if (!name) return nil;
-    // ReminderKit rejects cyan as a symbolic private color on current macOS,
-    // but accepts the same RGB value through the custom hex initializer path.
-    if ([name isEqualToString:@"cyan"]) {
-        name = @"#5AC8FA";
-    }
+    // ReminderKit rejects cyan, gray, and teal as symbolic private colors on
+    // current macOS ("Couldn't communicate with a helper application"), but
+    // accepts the same RGB values through the custom hex initializer path.
+    NSString *customHex = @{@"cyan": @"#5AC8FA", @"gray": @"#5B626A", @"teal": @"#30B0C7"}[name];
+    if (customHex) name = customHex;
     NSDictionary<NSString *, NSDictionary *> *colors = @{
         @"red": @{@"hex": @"#FF2968", @"r": @1.0, @"g": @0.1607843137254902, @"b": @0.40784313725490196, @"ck": @"red"},
         @"orange": @{@"hex": @"#FF8D28", @"r": @1.0, @"g": @0.5529411764705883, @"b": @0.1568627450980392, @"ck": @"orange"},
@@ -791,9 +791,6 @@ static REMColor *makeREMColor(NSString *value) {
         @"blue": @{@"hex": @"#0088FF", @"r": @0.0, @"g": @0.5333333333333333, @"b": @1.0, @"ck": @"blue"},
         @"purple": @{@"hex": @"#CC73E1", @"r": @0.8, @"g": @0.45098039215686275, @"b": @0.8823529411764706, @"ck": @"purple"},
         @"brown": @{@"hex": @"#A2845E", @"r": @0.6352941176470588, @"g": @0.5176470588235295, @"b": @0.3686274509803922, @"ck": @"brown"},
-        @"gray": @{@"hex": @"#5B626A", @"r": @0.3568627450980392, @"g": @0.3843137254901961, @"b": @0.41568627450980394, @"ck": @"gray"},
-        @"cyan": @{@"hex": @"#5AC8FA", @"r": @0.35294117647058826, @"g": @0.7843137254901961, @"b": @0.9803921568627451, @"ck": @"cyan"},
-        @"teal": @{@"hex": @"#30B0C7", @"r": @0.18823529411764706, @"g": @0.6901960784313725, @"b": @0.7803921568627451, @"ck": @"teal"},
     };
     NSDictionary *entry = colors[name];
     if (entry) {

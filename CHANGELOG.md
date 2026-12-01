@@ -5,6 +5,7 @@
 ### Fixes
 
 - Setting or clearing a time alarm no longer deletes a reminder's location alarm. `edit --alarm 15m` and `edit --alarm clear` replaced every alarm, location included, which the docs never said. They now change time alarms only, and a location alarm stays until a new location replaces it. MCP `update_reminder` with `alarm` had the same problem and is fixed too.
+- Private list writes accept `--color gray` and `--color teal`. `list-create --private` and `list-edit --private` with either name failed with "Couldn't communicate with a helper application", because Reminders refuses those two names from RemCTL's private helper. RemCTL now sends them as their hex values, as it already did for `cyan`, so the list gets the same color.
 ## 2.7.3 — 2026-12-01
 
 ### Changes
