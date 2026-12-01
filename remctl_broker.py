@@ -3314,7 +3314,10 @@ def _prepare_socket(path: Path) -> socket.socket:
     try:
         listener.bind(str(path))
         os.chmod(path, 0o600)
-        listener.listen(16)
+        # Queue a burst so the accept loop can answer every connection, with
+        # broker_busy when all slots are taken. A full queue makes connect()
+        # fail with ECONNREFUSED, which clients can't tell from a stopped host.
+        listener.listen(socket.SOMAXCONN)
     except Exception:
         listener.close()
         raise

@@ -424,6 +424,22 @@ class CapabilityPlannerTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "invalid_local_capability_request")
         self.assertTrue(raised.exception.retry_safe)
 
+    def test_host_socket_queues_a_burst_of_connections(self):
+        with tempfile.TemporaryDirectory() as temp_value:
+            path = Path(temp_value).resolve() / "capability.sock"
+            listener = remctl_broker._prepare_socket(path)
+            clients = []
+            try:
+                for _ in range(64):
+                    client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                    clients.append(client)
+                    # Never accepted, like a burst arriving while the host is busy.
+                    client.connect(str(path))
+            finally:
+                for client in clients:
+                    client.close()
+                listener.close()
+
     def test_busy_refusals_are_retried_until_the_host_accepts(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "host.sock"
