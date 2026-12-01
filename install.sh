@@ -1057,12 +1057,14 @@ add_pair "$CLIENT_STAGE/.remctl-install-manifest.json" "$OWNERSHIP_MANIFEST"
 for name in remctl rctl reminders; do add_pair "$BIN_STAGE/$name" "$BIN_DIR/$name"; done
 # Retire a pre-2.7.3 layout: the ownership check above verified each of these
 # files, or the person chose to adopt them. remctl, rctl, and reminders are
-# replaced by the links above.
+# replaced by the links above. MCP servers already running from the old
+# layout read some files from it, so the end of the install says to restart them.
+OLD_LAYOUT_RETIRED=0
 for item in "${CLIENT_ITEMS[@]}"; do
     [[ "$item" != "remctl" ]] || continue
-    if [[ -e "$BIN_DIR/$item" || -L "$BIN_DIR/$item" ]]; then add_pair "" "$BIN_DIR/$item"; fi
+    if [[ -e "$BIN_DIR/$item" || -L "$BIN_DIR/$item" ]]; then add_pair "" "$BIN_DIR/$item"; OLD_LAYOUT_RETIRED=1; fi
 done
-if [[ -e "$LEGACY_MANIFEST" || -L "$LEGACY_MANIFEST" ]]; then add_pair "" "$LEGACY_MANIFEST"; fi
+if [[ -e "$LEGACY_MANIFEST" || -L "$LEGACY_MANIFEST" ]]; then add_pair "" "$LEGACY_MANIFEST"; OLD_LAYOUT_RETIRED=1; fi
 # Commands moved to a different folder: retire the old links, if they're RemCTL's.
 PREVIOUS_BIN_DIR="$(/usr/bin/plutil -extract binDir raw -o - "$OWNERSHIP_MANIFEST" 2>/dev/null || true)"
 # Compare the folders themselves, so another spelling of the same folder (a
@@ -1233,6 +1235,9 @@ fi
 echo -e "${DIM}Use '$BIN_DIR/remctl permissions full-disk-access' only to reopen or repair the exact-host Full Disk Access guide.${RESET}"
 echo -e "${DIM}Connect AI apps: '$BIN_DIR/remctl onboard' offers it, or run '$BIN_DIR/remctl mcp install' (Claude Code, Codex, Claude Desktop/Cowork) any time.${RESET}"
 if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then echo -e "${YELLOW}Add $BIN_DIR to PATH, then open a new Terminal window.${RESET}"; fi
+if [[ "$OLD_LAYOUT_RETIRED" == "1" ]]; then
+    echo -e "${YELLOW}RemCTL's files moved out of $BIN_DIR. Quit and reopen Claude Desktop, Codex, and any Claude Code sessions that were open during this upgrade; until then, RemCTL's reminder cards won't load there.${RESET}"
+fi
 if [[ "$BOOTSTRAP" == "1" && "$CAPABILITY_SIMULATION" != "1" && -t 0 && -t 1 ]]; then
     echo "Starting guided setup..."
     if ! PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/remctl" onboard; then
