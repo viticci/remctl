@@ -51,3 +51,7 @@ The runtime ID differs from 2.7.1's because this was the first release build wit
 ## Coverage limits
 
 The link and Rename fixes were checked in the Chromium harness, not by clicking in Claude desktop. The widget wasn't checked in ChatGPT or Codex. The disk image's own runtime wasn't installed on this Mac, because that needs an administrator password.
+
+## Publication
+
+Published on December 1, 2026. The `v2.7.2` tag points to commit `a8f1b13`, which adds the release notes and this validation on top of the build commit `408817b`; the disk image was built from `408817b`. The [public release](https://github.com/viticci/remctl/releases/tag/v2.7.2) is the latest release, not a draft or prerelease. The disk image was downloaded without authentication through the `latest` URL: its bytes, GitHub's asset digest, and SHA-256 (`195c38be84b506498c38476ed06f241bab61709fd21784d14ebdcf570e53f751`) match the verified build, its stapled ticket validates, and a quarantined copy passes Gatekeeper as Notarized Developer ID. `scripts/download_release.sh --dry-run` also verified it.
