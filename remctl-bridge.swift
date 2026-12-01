@@ -165,6 +165,17 @@ func parseAlarm(_ s: String) -> EKAlarm? {
     return nil
 }
 
+/// A location alarm (set with --latitude and --longitude), as opposed to a time alarm.
+func isLocationAlarm(_ alarm: EKAlarm) -> Bool {
+    alarm.structuredLocation != nil || alarm.proximity != .none
+}
+
+/// `--alarm` and `--alarm clear` change time alarms only. A location alarm stays
+/// until a new location replaces it.
+func replacingTimeAlarms(_ alarms: [EKAlarm]?, with alarm: EKAlarm?) -> [EKAlarm] {
+    (alarms ?? []).filter(isLocationAlarm) + (alarm.map { [$0] } ?? [])
+}
+
 // MARK: - Recurrence
 
 func buildRecurrenceRule(_ spec: RecurrenceSpec) -> EKRecurrenceRule? {
@@ -420,12 +431,12 @@ func applyFields(_ reminder: EKReminder, _ cmd: Command, store: EKEventStore) {
     }
 
     if cmd.clearAlarms == true {
-        reminder.alarms = []
+        reminder.alarms = replacingTimeAlarms(reminder.alarms, with: nil)
     }
 
     if let alarmStr = cmd.alarm {
         guard let alarm = parseAlarm(alarmStr) else { fail("Invalid alarm") }
-        reminder.alarms = [alarm]
+        reminder.alarms = replacingTimeAlarms(reminder.alarms, with: alarm)
     }
 
     if cmd.latitude != nil || cmd.longitude != nil {
@@ -451,7 +462,7 @@ func applyFields(_ reminder: EKReminder, _ cmd: Command, store: EKEventStore) {
             : EKAlarmProximity.enter
         alarm.proximity = proximityValue
         var alarms = reminder.alarms ?? []
-        alarms.removeAll { $0.structuredLocation != nil || $0.proximity != .none }
+        alarms.removeAll(where: isLocationAlarm)
         alarms.append(alarm)
         reminder.alarms = alarms
     }

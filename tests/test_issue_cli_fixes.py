@@ -156,6 +156,29 @@ assert(buildRecurrenceRule(endSpec)!.recurrenceEnd!.endDate == parseISO("2028-09
             subprocess.run(["swiftc", str(path), "-o", str(binary)], check=True, capture_output=True)
             subprocess.run([str(binary)], check=True, capture_output=True)
 
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "requires macOS Swift")
+    def test_time_alarm_changes_keep_the_location_alarm(self):
+        source = (Path(__file__).resolve().parents[1] / "remctl-bridge.swift").read_text()
+        source = source.split("// MARK: - Color mapping")[0]
+        source += r'''
+let place = EKStructuredLocation(title: "Apple Park")
+place.geoLocation = CLLocation(latitude: 37.3349, longitude: -122.0090)
+let location = EKAlarm()
+location.structuredLocation = place
+location.proximity = .enter
+let existing = [EKAlarm(relativeOffset: -3600), location]
+let replaced = replacingTimeAlarms(existing, with: parseAlarm("-15m"))
+assert(replaced.count == 2 && replaced.filter(isLocationAlarm).count == 1)
+assert(replaced.contains { !isLocationAlarm($0) && $0.relativeOffset == -900 })
+assert(replacingTimeAlarms(existing, with: nil).map(isLocationAlarm) == [true])
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "alarms.swift"
+            binary = Path(tmp) / "alarms"
+            path.write_text(source)
+            subprocess.run(["swiftc", str(path), "-o", str(binary)], check=True, capture_output=True)
+            subprocess.run([str(binary)], check=True, capture_output=True)
+
     @unittest.skipUnless(sys.platform == "darwin" and shutil.which("clang"), "requires macOS clang")
     def test_native_rich_link_validator_rejects_fake_ip_literals_with_dns_dot(self):
         native = (Path(__file__).resolve().parents[1] / "remctl-private.m").read_text()

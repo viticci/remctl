@@ -129,6 +129,7 @@ class LiveEditMatrix:
         self.noop_reschedule_preserves_custom_alarm(source)
         self.due_clear_removes_matching_alarm(source)
         self.alarm_clear_removes_alarm(source)
+        self.location_alarm_survives_time_alarm_changes(source)
         self.relative_alarm_survives_reschedule(source)
         self.title_notes_priority_preserve_schedule(source)
         self.move_list_preserves_schedule(source, target)
@@ -255,6 +256,25 @@ class LiveEditMatrix:
             "alarm clear left alarm/display date behind",
         )
         self.record("alarm clear removes absolute alarm", str(rid))
+
+    def location_alarm_survives_time_alarm_changes(self, list_name: str):
+        rid = self.add(f"{self.prefix} location alarm", "-l", list_name, "-d", self.stamp(15))
+        self.edit(rid, "--private", "--location-title", "Apple Park", "--latitude", "37.3349", "--longitude", "-122.0090")
+        def has_location(p: dict) -> bool:
+            return any(alarm.get("type") == "location" for alarm in p.get("alarms", []))
+        def time_offsets(p: dict) -> list[int]:
+            # A location alarm also reads back as a zero-offset relative alarm.
+            return [a.get("relativeOffsetMinutes") for a in self.relative_alarms(p) if a.get("relativeOffsetMinutes")]
+        self.wait_info(rid, has_location, "location alarm did not appear")
+        self.edit(rid, "--alarm", "15m")
+        self.wait_info(rid, lambda p: has_location(p) and time_offsets(p) == [-15], "--alarm removed the location alarm")
+        self.edit(rid, "--alarm", "clear")
+        self.wait_info(
+            rid,
+            lambda p: has_location(p) and not time_offsets(p) and not self.alarm_dates(p),
+            "--alarm clear removed the location alarm or kept the time alarm",
+        )
+        self.record("time alarm changes keep the location alarm", str(rid))
 
     def relative_alarm_survives_reschedule(self, list_name: str):
         rid = self.add(

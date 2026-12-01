@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.8.0 — unreleased
+
+### Fixes
+
+- Setting or clearing a time alarm no longer deletes a reminder's location alarm. `edit --alarm 15m` and `edit --alarm clear` replaced every alarm, location included, which the docs never said. They now change time alarms only, and a location alarm stays until a new location replaces it. MCP `update_reminder` with `alarm` had the same problem and is fixed too.
 ## 2.7.3 — 2026-12-01
 
 ### Changes

@@ -147,7 +147,7 @@ With `--json`, `add` prints `{"status": "created", "id": "<uuid>", "numericId": 
 | `2026-04-15 14:00` | Timed |
 | `today`, `tomorrow`, `+3d`, `+1w`, `next friday`, `eow` | All-day |
 | `+2h`, `eod`, `tonight at 11`, `Friday at 15:00`, `next monday at 3pm`, `tomorrow 09:30` | Timed |
-| `clear` (edit only) | Remove the due date; `--alarm clear` removes alarms. A repeating reminder must keep its due date, so `edit` refuses with `repeating_reminder_requires_due_date` and changes nothing. |
+| `clear` (edit only) | Remove the due date; `--alarm clear` removes time alarms. A repeating reminder must keep its due date, so `edit` refuses with `repeating_reminder_requires_due_date` and changes nothing. |
 
 Date-only input creates an all-day reminder; input with a time creates a timed reminder. If `-d` cannot be parsed, `add` and `edit` stop before writing. With `--json`, the error is `{"status": "error", "code": "invalid_due_date", …}` on stderr with accepted examples. Natural-language phrases beyond this table need the optional `parsedatetime` package; prefer `YYYY-MM-DD HH:MM` in scripts.
 
@@ -172,7 +172,7 @@ Read-back: JSON has a `recurrence` object; human output shows `↻ monthly 4th F
 
 ### Alarms
 
-`--alarm 15m`, `1h`, `1d`, or an ISO date creates an EventKit alarm relative to or at a time. A relative alarm counts back from the due date, so it needs one: without a due date, `add` and `edit` stop with `relative_alarm_requires_due_date`. An ISO date works without a due date. `edit ID --alarm clear` removes normal alarms. Alarms appear in `info --json` under `alarms`.
+`--alarm 15m`, `1h`, `1d`, or an ISO date creates an EventKit alarm relative to or at a time. A relative alarm counts back from the due date, so it needs one: without a due date, `add` and `edit` stop with `relative_alarm_requires_due_date`. An ISO date works without a due date. `edit ID --alarm 15m` replaces a reminder's time alarms and `edit ID --alarm clear` removes them; both leave its location alarm in place. Alarms appear in `info --json` under `alarms`.
 
 Early Reminders are different: they are Reminders' private "early reminder" setting and require `--private --early-reminder 15m|1h|2d|1w|1mo|clear`. Setting one needs a due date.
 
