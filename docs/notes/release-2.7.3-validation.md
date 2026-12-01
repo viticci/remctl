@@ -48,3 +48,7 @@ The runtime ID matches 2.7.2's, so people updating from the 2.7.2 download shoul
 ## Coverage limits
 
 The disk image's own installer wasn't run on this Mac, because its runtime isn't installed here and that needs an administrator password; the password-free update for 2.7.2 download users follows from the installer's code, not a run. The layout move was run for real only on this Mac's default-location install; custom locations were checked in temporary prefixes. Project-scoped connections were checked with test configs, not a live Claude Code or Codex project.
+
+## Publication
+
+Published on December 1, 2026. The `v2.7.3` tag points to commit `9639ceb`, which adds the release notes and this validation on top of the build commit `9316ffb`; the disk image was built from `9316ffb`. The [public release](https://github.com/viticci/remctl/releases/tag/v2.7.3) is the latest release, not a draft or prerelease. The disk image was downloaded without authentication through the `latest` URL: its bytes, GitHub's asset digest, and SHA-256 (`75a815b399002ddea731640a50c870c4a9a29d8cdd4163f598954939106e89e1`) match the verified build, its stapled ticket validates, and a quarantined copy passes Gatekeeper as Notarized Developer ID. `scripts/download_release.sh --dry-run` also verified it.
