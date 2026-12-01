@@ -18,6 +18,7 @@ import importlib.util
 import json
 import os
 import plistlib
+import random
 import re
 import select
 import signal
@@ -548,8 +549,10 @@ def _start_pended_host(metadata: dict[str, Any], *, timeout: float) -> dict[str,
         time.sleep(0.1)
 
 
-# Waits between attempts when the host is at its client limit (MAX_CLIENT_WORKERS).
-BUSY_RETRY_DELAYS = (0.1, 0.25, 0.5, 1.0)
+# How long a client waits for a free slot when the host is at its client limit
+# (MAX_CLIENT_WORKERS). The host works through commands in turn, so a burst can
+# take seconds to drain.
+BUSY_WAIT_SECONDS = 30.0
 
 
 def _is_busy_refusal(response: dict[str, Any]) -> bool:
@@ -580,26 +583,29 @@ def _request(
 
     The host refuses a connection over its client limit with `broker_busy`
     before it reads the request, so nothing ran and sending it again is safe,
-    for writes too. All attempts share the caller's timeout.
+    for writes too. Retries stop after BUSY_WAIT_SECONDS or the caller's timeout.
     """
 
     deadline = time.monotonic() + timeout
-    for delay in (*BUSY_RETRY_DELAYS, None):
+    busy_deadline = min(deadline, time.monotonic() + BUSY_WAIT_SECONDS)
+    delay = 0.1
+    while True:
         response = _request_once(
             payload,
             timeout=max(0.001, deadline - time.monotonic()),
             descriptors=descriptors,
             forwarded_signals=forwarded_signals,
         )
+        # Jitter keeps refused clients from all coming back at the same moment.
+        pause = delay * random.uniform(0.5, 1.5)
         if (
-            delay is None
-            or not _is_busy_refusal(response)
+            not _is_busy_refusal(response)
             or forwarded_signals
-            or time.monotonic() + delay >= deadline
+            or time.monotonic() + pause >= busy_deadline
         ):
             return response
-        time.sleep(delay)
-    return response
+        time.sleep(pause)
+        delay = min(delay * 2, 1.0)
 
 
 def _request_once(
