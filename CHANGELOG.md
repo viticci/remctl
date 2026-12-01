@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.7.3 — 2026-12-01
+
+### Changes
+
+- `~/bin` now holds only RemCTL's three commands. Everything they run, the Python modules, native helpers, workspace files, icons, completions, and the install record, moved to `~/Library/Application Support/RemCTL/Client` (under `PREFIX` for a custom install). `remctl` in `~/bin` is a link to it, and `rctl` and `reminders` still point at `remctl`. The first install of 2.7.3 moves an older install's files out of `~/bin` after checking each one against its install record, as one step that's undone if anything fails, and removes the Python caches it left there. AI apps connected to `~/bin/remctl` keep working and stay current in `doctor`; newly connected apps get the client folder's path. The uninstaller removes either layout. Thanks to @alessionossa ([#86](https://github.com/viticci/remctl/issues/86)).
+
+### Fixes
+
+- Upgrading no longer adds a second copy of RemCTL in `~/bin` when it's installed somewhere else. The disk image's **Install RemCTL** passes no location, so it used the default. When `PREFIX`, `REMCTL_BIN_DIR`, and `REMCTL_APP_DIR` aren't set, the installer and the uninstaller now find the installed RemCTL through its background service and keep it where it is. Thanks to @alessionossa ([#86](https://github.com/viticci/remctl/issues/86)).
+- `doctor` and `remctl mcp status` no longer say RemCTL isn't connected when you connected it to one project only. Besides the user-wide and local entries, they now read the `.mcp.json` of each project Claude Code lists in `~/.claude.json`, and the `.codex/config.toml` of each project Codex lists in its `config.toml`. Such a connection shows with its project, for example `Claude Code (project: /path/to/project)`, and if it goes stale, the fix names the file to update. When no connection is found, the fix no longer offers only a user-wide install: it also names `--scope project` and `--scope local` for Claude Code, and the Codex project file. Thanks to @alessionossa ([#87](https://github.com/viticci/remctl/issues/87)).
+
 ## 2.7.2 — 2026-12-01
 
 ### New

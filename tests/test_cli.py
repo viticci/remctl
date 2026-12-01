@@ -5860,6 +5860,26 @@ class CliTests(unittest.TestCase):
         self.assertEqual(by_name["effective_access"]["status"], "ok")
         self.assertEqual([check["name"] for check in checks if check["status"] == "fail"], [])
 
+    def test_path_hint_names_the_commands_folder_not_the_client_folder(self):
+        # 2.7.3 runs ~/bin/remctl as a link into a private folder (#86); doctor's
+        # PATH hint must name ~/bin, where the link is.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            commands = Path(tmpdir) / "bin"
+            commands.mkdir()
+            link = commands / "remctl"
+            link.symlink_to(Path(self.remctl.__file__).resolve())
+            with mock.patch.object(self.remctl.sys, "argv", [str(link), "doctor"]):
+                self.assertEqual(self.remctl.public_command_dir(), commands)
+            with mock.patch.object(self.remctl.sys, "argv", [str(Path(tmpdir) / "other"), "doctor"]):
+                self.assertNotEqual(self.remctl.public_command_dir(), commands)
+            # Run from the client folder itself: the install record names the commands folder.
+            client = Path(tmpdir) / "Client"
+            client.mkdir()
+            (client / ".remctl-install-manifest.json").write_text(json.dumps({"binDir": str(commands)}))
+            with mock.patch.object(self.remctl, "__file__", str(client / "remctl")), \
+                 mock.patch.object(self.remctl.sys, "argv", [str(client / "remctl"), "doctor"]):
+                self.assertEqual(self.remctl.public_command_dir(), commands)
+
     def test_doctor_agrees_across_callers_when_the_host_reads_the_store(self):
         # The HTTP MCP LaunchAgent has no Full Disk Access and a minimal PATH.
         # With the host ready, that must not show up as warnings or as an

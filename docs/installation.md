@@ -2,7 +2,7 @@
 
 RemCTL installs four things:
 
-- The `remctl` command, in `~/bin`.
+- The `remctl` command, in `~/bin`, with the files it runs in `~/Library/Application Support/RemCTL/Client`.
 - **RemCTL Capability Host**, a signed app in `~/Applications` that holds the macOS permissions and runs every command that touches Reminders.
 - A background service (a LaunchAgent) that starts the host when you log in.
 - A private copy of Python under `/Library/RemCTL`, which only the host and the CLI use.
@@ -202,7 +202,7 @@ If you use the Codex workspace, click 'Refresh' there once `doctor` passes.
 Installing again is the repair. Your reminders live in Reminders and iCloud, not in RemCTL, so installing, reinstalling, or uninstalling never touches them. `--keep-config` keeps your settings too.
 
 1. Download the latest release and open 'Install RemCTL', or run `./install.sh` from a checkout. If the protected Python under `/Library/RemCTL/Python` is missing, for example after moving to a new Mac, the installer asks for your password once and puts it back.
-2. If the installer says some of RemCTL's files changed since it installed them, it lists them. In Terminal it offers to move them to the Trash and carry on. Without a terminal, move the listed files out of `~/bin` yourself and run it again. Files that are already gone don't block it.
+2. If the installer says some of RemCTL's files changed since it installed them, it lists them. In Terminal it offers to move them to the Trash and carry on. Without a terminal, move the listed files out of their folders yourself and run it again. Files that are already gone don't block it.
 3. Run `remctl doctor`.
 
 To remove RemCTL instead, run the uninstaller from inside the app (see [Uninstall](#uninstall)). It works even when the protected Python is missing, because the app carries its own copy.
@@ -213,7 +213,8 @@ If you installed the download, don't switch to `./install.sh --from-source` to r
 
 | What | Default location |
 | --- | --- |
-| CLI and aliases (`rctl`, `reminders`) | `~/bin` |
+| Commands (`remctl`, `rctl`, `reminders`) | `~/bin` |
+| Everything the commands run | `~/Library/Application Support/RemCTL/Client` |
 | Capability Host | `~/Applications/RemCTL Capability Host.app` |
 | Background service | `~/Library/LaunchAgents/net.macstories.remctl.capability-host.plist` |
 | Socket | `~/Library/Application Support/RemCTL/capability-host.sock` |
@@ -227,13 +228,17 @@ To install under `~/.local` instead, set `PREFIX` on every install and upgrade:
 PREFIX="$HOME/.local" ./install.sh --from-source --bootstrap
 ```
 
-A custom prefix moves the CLI, app, and socket. The LaunchAgent stays in `~/Library/LaunchAgents`, because that's where macOS looks at login. For finer control, `REMCTL_BIN_DIR`, `REMCTL_APP_DIR`, and `REMCTL_LAUNCH_AGENT_DIR` override each location; use the same overrides for every upgrade. The Codex and Claude Code plugins find `remctl` in `~/bin` or `~/.local/bin`; see [the plugin guide](desktop-plugin.md#custom-install-locations) for other locations.
+A custom prefix moves the commands, the app, the socket, and the folder of files the commands run (`$PREFIX/Library/Application Support/RemCTL/Client`). The LaunchAgent stays in `~/Library/LaunchAgents`, because that's where macOS looks at login. For finer control, `REMCTL_BIN_DIR` and `REMCTL_APP_DIR` choose the commands folder and the app folder, and `REMCTL_LAUNCH_AGENT_DIR` the LaunchAgent's. The Codex and Claude Code plugins find `remctl` in `~/bin` or `~/.local/bin`; see [the plugin guide](desktop-plugin.md#custom-install-locations) for other locations.
+
+An upgrade or reinstall that sets none of `PREFIX`, `REMCTL_BIN_DIR`, and `REMCTL_APP_DIR` keeps the installed RemCTL where it is, so the disk image's **Install RemCTL** upgrades a custom install instead of adding a second copy in `~/bin`. The installer finds it through the background service, and the uninstaller does the same. Setting any of them installs to the place you name.
+
+RemCTL 2.7.3 moved everything except the three commands out of the commands folder. `remctl` there is now a link to the client folder, and `rctl` and `reminders` still point at `remctl`. The first install of 2.7.3 or later moves an older install's files out of `~/bin` after checking them, as one step that's undone if anything fails. AI apps connected to `~/bin/remctl` keep working. To go back to 2.7.2 or earlier, first run the newer uninstaller with `--keep-config`, then install the older version; the older installer doesn't recognize the new links in `~/bin`.
 
 Don't copy files by hand. That skips the signed host, the protected Python, the background service, and the socket.
 
 ### How the installer protects you
 
-The installer builds and verifies a complete new copy before it replaces anything. It records every file it owns in `.remctl-install-manifest.json`, refuses to overwrite files it doesn't recognize, and restores the previous version if anything fails, including starting the service. `--dry-run` builds and verifies without installing anything; it doesn't check permissions.
+The installer builds and verifies a complete new copy before it replaces anything. It records every file it owns, and the commands folder it used, in `.remctl-install-manifest.json` in the client folder, refuses to overwrite files it doesn't recognize, and restores the previous version if anything fails, including starting the service. `--dry-run` builds and verifies without installing anything; it doesn't check permissions.
 
 The protected Python is part of the same protection. The host only runs a Python whose every file matches a signed manifest, is owned by the system, and can't be changed by your user account. If that exact copy is already installed, the installer reuses it without asking for your password. If it's missing, the installer asks for your password through `sudo` (RemCTL never stores it). If it's damaged, the installer stops instead of asking. It never touches a system or Homebrew Python, and older copies stay in place for other installs that use them.
 

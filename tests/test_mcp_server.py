@@ -866,6 +866,24 @@ class RegistrationTests(unittest.TestCase):
             moved = {entry["client"]: entry for entry in remctl_mcp.registration_status(Path("/Users/y/bin/remctl"), claude_config=claude, codex_config=codex, desktop_config=desktop)}
             self.assertEqual({entry["staleReason"] for entry in moved.values()}, {"different_cli"})
 
+    def test_registration_through_the_bin_link_stays_current_after_the_272_to_273_move(self):
+        # 2.7.3 moved the CLI into a private folder and left ~/bin/remctl as a link
+        # to it (#86). Apps registered with the link must not turn stale.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(os.path.realpath(tmp))
+            client = root / "Library" / "Application Support" / "RemCTL" / "Client" / "remctl"
+            client.parent.mkdir(parents=True)
+            client.write_text("#!/usr/bin/env python3\n", encoding="utf-8")
+            (root / "bin").mkdir()
+            (root / "bin" / "remctl").symlink_to(client)
+            claude = root / ".claude.json"
+            claude.write_text(json.dumps({"mcpServers": {"remctl": {"command": "/usr/bin/python3", "args": [str(root / "bin" / "remctl"), "mcp"]}}}), encoding="utf-8")
+            status = {entry["client"]: entry for entry in remctl_mcp.registration_status(
+                client, claude_config=claude, codex_config=root / "none.toml", desktop_config=root / "none.json",
+                claude_settings=root / "settings.json")}
+            self.assertTrue(status["claude-code"]["current"])
+            self.assertNotIn("staleReason", status["claude-code"])
+
     def test_claude_code_install_builds_the_documented_command_and_replaces_existing(self):
         calls = []
 
@@ -1045,6 +1063,40 @@ class RegistrationTests(unittest.TestCase):
             local = {entry["client"]: entry for entry in remctl_mcp.registration_status(Path("/Users/x/bin/remctl"), claude_config=claude, codex_config=codex, desktop_config=desktop)}
             self.assertEqual(local["claude-code"]["scope"], "local")
             self.assertFalse(local["claude-code"]["current"])
+
+    def test_registration_status_finds_a_server_in_a_known_projects_own_config(self):
+        # Issue #87: a server added only to one project's .mcp.json (Claude Code) or
+        # .codex/config.toml (Codex) is connected, not missing. Projects whose files
+        # are gone are skipped.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project, gone = root / "project", root / "gone"
+            (project / ".codex").mkdir(parents=True)
+            cli = Path("/Users/x/bin/remctl")
+            command, args = remctl_mcp.server_command(cli)
+            claude = root / ".claude.json"
+            codex = root / "config.toml"
+            claude.write_text(json.dumps({"projects": {str(gone): {}, str(project): {"mcpServers": {}}}}), encoding="utf-8")
+            codex.write_text(f'[projects."{gone}"]\ntrust_level = "trusted"\n\n[projects."{project}"]\ntrust_level = "trusted"\n', encoding="utf-8")
+            (project / ".mcp.json").write_text(json.dumps({"mcpServers": {"remctl": {"command": command, "args": args}}}), encoding="utf-8")
+            (project / ".codex" / "config.toml").write_text(f"[mcp_servers.remctl]\ncommand = {json.dumps(command)}\nargs = {json.dumps(args)}\n", encoding="utf-8")
+            status = {entry["client"]: entry for entry in remctl_mcp.registration_status(cli, claude_config=claude, codex_config=codex, desktop_config=root / "desktop.json")}
+            for client, path in (("claude-code", project / ".mcp.json"), ("codex", project / ".codex" / "config.toml")):
+                entry = status[client]
+                self.assertEqual((entry["configured"], entry.get("scope"), entry.get("project"), entry.get("current"), entry["path"]),
+                                 (True, "project", str(project), True, str(path)), client)
+            # A project that turned its .mcp.json server off in Claude Code isn't connected.
+            claude.write_text(json.dumps({"projects": {str(project): {"disabledMcpjsonServers": ["remctl"]}}}), encoding="utf-8")
+            disabled = {entry["client"]: entry for entry in remctl_mcp.registration_status(cli, claude_config=claude, codex_config=codex, desktop_config=root / "desktop.json")}
+            self.assertFalse(disabled["claude-code"]["configured"])
+            for odd in ("remctl-other", True):
+                claude.write_text(json.dumps({"projects": {str(project): {"disabledMcpjsonServers": odd}}}), encoding="utf-8")
+                kept = {entry["client"]: entry for entry in remctl_mcp.registration_status(cli, claude_config=claude, codex_config=codex, desktop_config=root / "desktop.json")}
+                self.assertTrue(kept["claude-code"]["configured"], odd)
+            # Codex ignores a project's own config until the project is trusted.
+            codex.write_text(f'[projects."{project}"]\ntrust_level = "untrusted"\n', encoding="utf-8")
+            untrusted = {entry["client"]: entry for entry in remctl_mcp.registration_status(cli, claude_config=claude, codex_config=codex, desktop_config=root / "desktop.json")}
+            self.assertFalse(untrusted["codex"]["configured"])
 
     def test_config_snippets_are_consistent(self):
         snippets = remctl_mcp.config_snippets(Path("/Users/x/bin/remctl"))

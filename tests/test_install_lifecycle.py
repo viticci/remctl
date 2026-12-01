@@ -80,6 +80,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="rctl-", dir="/private/tmp")
         self.prefix = Path(self.temporary.name)
         self.bin = self.prefix / "bin"
+        self.client = self.prefix / "Library" / "Application Support" / "RemCTL" / "Client"
         self.apps = self.prefix / "Applications"
         self.agents = self.prefix / "Library" / "LaunchAgents"
         self.config = self.prefix / "config" / "remctl"
@@ -369,14 +370,24 @@ class InstallerLifecycleTests(unittest.TestCase):
             agent["ProgramArguments"],
             [str(host), "--run-capability-host", "--socket", str(self.socket)],
         )
+        # Since 2.7.3 the commands folder holds only the three commands (#86).
+        self.assertEqual(sorted(os.listdir(self.bin)), ["rctl", "remctl", "reminders"])
+        self.assertEqual(os.readlink(self.bin / "remctl"), str(self.client / "remctl"))
         self.assertEqual(os.readlink(self.bin / "rctl"), "remctl")
         self.assertEqual(os.readlink(self.bin / "reminders"), "remctl")
-        self.assertEqual((self.bin / ".remctl-capability-host-app").stat().st_mode & 0o777, 0o600)
-        manifest = json.loads((self.bin / ".remctl-install-manifest.json").read_text())
-        self.assertEqual(manifest["version"], 1)
-        self.assertEqual(manifest["entries"]["rctl"], {"type": "symlink", "target": "remctl"})
+        self.assertEqual(self.client.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((self.client / ".remctl-capability-host-app").stat().st_mode & 0o777, 0o600)
+        manifest = json.loads((self.client / ".remctl-install-manifest.json").read_text())
+        self.assertEqual(manifest["version"], 2)
+        self.assertEqual(manifest["binDir"], str(self.bin))
+        self.assertEqual(manifest["bin"]["rctl"], {"type": "symlink", "target": "remctl"})
+        self.assertEqual(manifest["bin"]["remctl"], {"type": "symlink", "target": str(self.client / "remctl")})
+        self.assertEqual(manifest["entries"]["remctl"]["type"], "file")
         for name in ("_remctl", "_rctl", "_reminders"):
-            self.assertTrue((self.bin / "completions" / name).is_file())
+            self.assertTrue((self.client / "completions" / name).is_file())
+        version = subprocess.run([str(self.bin / "rctl"), "--version"], env=self.environment,
+                                 capture_output=True, text=True, timeout=30, check=False)
+        self.assertEqual(version.returncode, 0, version.stderr)
 
     def test_staged_install_idempotence_rollback_and_uninstall(self) -> None:
         # Dry-run performs the expensive build and strict signature check but
@@ -424,7 +435,7 @@ class InstallerLifecycleTests(unittest.TestCase):
 
         # Make the installed generation distinguishable, then inject a failure
         # after several renames. The journal must restore that exact generation.
-        runtime = self.bin / "remctl_runtime.py"
+        runtime = self.client / "remctl_runtime.py"
         old_runtime = sha256(runtime)
         old_host = sha256(self.app / "Contents" / "MacOS" / "RemCTL Capability Host")
         injected = self.environment.copy()
@@ -453,6 +464,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assertFalse((self.bin / "remctl").exists())
         self.assertFalse((self.bin / "rctl").exists())
         self.assertFalse((self.bin / "reminders").exists())
+        self.assertFalse(self.client.exists())
         self.assertTrue(self.config.is_dir())
 
     def test_first_install_transport_health_does_not_run_slow_permission_status(self) -> None:
@@ -494,6 +506,26 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(ping_marker.read_text(), "10")
         self.assertFalse(status_marker.exists())
+
+    def test_transport_check_finds_the_broker_of_a_rolled_back_272_install(self) -> None:
+        # A failed upgrade from 2.7.2 restores the old layout, broker in bin, and
+        # the installer then checks that the old host answers again.
+        function = INSTALL.read_text().split("transport_available() {", 1)[1].split("\n}", 1)[0]
+        for layout in ("bin", "client"):
+            with self.subTest(layout=layout):
+                root = self.prefix / layout
+                commands, client = root / "bin", root / "Client"
+                commands.mkdir(parents=True)
+                client.mkdir()
+                broker = (commands if layout == "bin" else client) / "remctl_broker.py"
+                marker = root / "pinged"
+                broker.write_text(f"def ping(*, timeout):\n    open({str(marker)!r}, 'w').write({layout!r})\n")
+                script = (f"transport_available() {{{function}\n}}\n"
+                          f"BIN_DIR={str(commands)!r}; CLIENT_DIR={str(client)!r}; APP_PATH=/nonexistent; SOCKET_PATH=/nonexistent\n"
+                          f"CAPABILITY_PYTHON={sys.executable!r}\ntransport_available\n")
+                result = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(marker.read_text(), layout)
 
     def test_unowned_root_and_stale_backup_fail_closed(self) -> None:
         self.bin.mkdir()
@@ -537,7 +569,7 @@ class InstallerLifecycleTests(unittest.TestCase):
             "remctl-private",
             "completions/_remctl",
         ):
-            path = self.bin / relative
+            path = self.client / relative
             original = path.read_bytes()
             original_mode = path.stat().st_mode & 0o777
             path.write_bytes(b"foreign replacement\n")
@@ -547,7 +579,18 @@ class InstallerLifecycleTests(unittest.TestCase):
             path.write_bytes(original)
             path.chmod(original_mode)
 
-        foreign = self.bin / "remctl_runtime.py"
+        # The command itself must stay RemCTL's link into the client folder.
+        command = self.bin / "remctl"
+        command.unlink()
+        command.write_text("foreign command\n")
+        blocked = self.run_script(INSTALL, "--shell-completions", "none", check=False)
+        self.assertNotEqual(blocked.returncode, 0)
+        self.assertIn(f"Ownership mismatch: {command}", blocked.stdout)
+        self.assertEqual(command.read_text(), "foreign command\n")
+        command.unlink()
+        command.symlink_to(self.client / "remctl")
+
+        foreign = self.client / "remctl_runtime.py"
         foreign.write_text("# foreign replacement\n")
 
         reinstall = self.run_script(
@@ -556,12 +599,12 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assertNotEqual(reinstall.returncode, 0)
         self.assertIn("Nothing was changed", reinstall.stdout)
         self.assertIn("changed since RemCTL installed them", reinstall.stdout)
-        self.assertIn("Ownership mismatch: remctl_runtime.py", reinstall.stdout)
+        self.assertIn(f"Ownership mismatch: {foreign}", reinstall.stdout)
         self.assertEqual(foreign.read_text(), "# foreign replacement\n")
 
         uninstall = self.run_script(UNINSTALL, "--keep-config", check=False)
         self.assertNotEqual(uninstall.returncode, 0)
-        self.assertIn("without an exact installer ownership marker", uninstall.stdout)
+        self.assertIn("don't match its install record", uninstall.stdout)
         self.assertEqual(foreign.read_text(), "# foreign replacement\n")
         self.assertTrue(self.app.exists())
 
@@ -569,7 +612,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         # Issue #84: the installer said to move changed files out of bin, then
         # reported the moved files as mismatches because the manifest still listed them.
         self.run_script(INSTALL, "--shell-completions", "none")
-        changed = self.bin / "remctl_runtime.py"
+        changed = self.client / "remctl_runtime.py"
         changed.write_text("# edited by hand\n")
 
         refused = self.run_script(INSTALL, "--shell-completions", "none", check=False)
@@ -579,7 +622,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assertEqual(changed.read_text(), "# edited by hand\n")
 
         changed.rename(self.prefix / "moved-out.py")
-        (self.bin / "remctl-private").unlink()
+        (self.client / "remctl-private").unlink()
         uninstall_dry = self.run_script(UNINSTALL, "--dry-run", "--keep-config")
         self.assertIn("would remove", uninstall_dry.stdout)
         self.run_script(INSTALL, "--shell-completions", "none")
@@ -587,7 +630,7 @@ class InstallerLifecycleTests(unittest.TestCase):
 
     def test_changed_files_move_to_the_trash_after_a_yes_in_terminal(self) -> None:
         self.run_script(INSTALL, "--shell-completions", "none")
-        changed = self.bin / "remctl_runtime.py"
+        changed = self.client / "remctl_runtime.py"
         changed.write_text("# edited by hand\n")
         status, output = self.run_in_terminal(
             "--shell-completions", "none", answer="y", prompt=b"Move them to the Trash"
@@ -596,8 +639,149 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assert_installed_contract()
         self.assertNotEqual(changed.read_text(), "# edited by hand\n")
 
-    def test_unmanifested_host_requires_explicit_one_time_adoption(self) -> None:
+    def make_legacy_2x_install(self) -> None:
+        """Turn a fresh install into the layout RemCTL 2.0 through 2.7.2 left: every file in bin."""
         self.run_script(INSTALL, "--shell-completions", "none")
+        (self.bin / "remctl").unlink()
+        for path in sorted(self.client.rglob("*")):
+            relative = path.relative_to(self.client)
+            if path.is_file() and relative.name != ".remctl-install-manifest.json":
+                (self.bin / relative).parent.mkdir(parents=True, exist_ok=True)
+                path.rename(self.bin / relative)
+        shutil.rmtree(self.client)
+        write_manifest(self.bin, sorted(
+            str(path.relative_to(self.bin)) for path in self.bin.rglob("*")
+            if path.is_file() or path.is_symlink()))
+
+    def snapshot(self) -> dict[str, str]:
+        """Every file and link under the prefix, except the installer's temp folder."""
+        state = {}
+        for path in sorted(self.prefix.rglob("*")):
+            if path.is_relative_to(self.prefix / "tmp") or path.is_dir() and not path.is_symlink():
+                continue
+            state[str(path.relative_to(self.prefix))] = (
+                "-> " + os.readlink(path) if path.is_symlink() else sha256(path))
+        return state
+
+    def test_272_layout_moves_into_the_client_folder_and_rolls_back_whole(self) -> None:
+        # #86: upgrades leave only the three commands in bin, and a failure
+        # anywhere in the publish restores the old layout exactly.
+        self.make_legacy_2x_install()
+        (self.bin / "__pycache__").mkdir()
+        (self.bin / "__pycache__" / "remctl_mcp.cpython-313.pyc").write_bytes(b"cache")
+        before = self.snapshot()
+        self.assertIn("bin/remctl_mcp.py", before)
+        for fail_at in ("4", "40"):
+            injected = dict(self.environment, REMCTL_TEST_PUBLISH_FAIL_AT=fail_at)
+            failed = self.run_script(INSTALL, "--shell-completions", "none", environment=injected, check=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("injected publish failure", failed.stdout)
+            self.assertEqual(self.snapshot(), before, fail_at)
+            self.assertFalse(self.client.exists(), fail_at)
+            self.assert_no_backups()
+        self.run_script(INSTALL, "--shell-completions", "none")
+        self.assert_installed_contract()
+        self.assert_no_backups()
+        self.assertFalse((self.bin / "__pycache__").exists())
+        self.run_script(UNINSTALL, "--keep-config")
+        self.assertEqual(os.listdir(self.bin), [])
+        self.assertFalse(self.client.exists())
+
+    def test_upgrade_and_uninstall_without_a_location_reuse_the_installed_one(self) -> None:
+        # #86: the disk image's installer passes no PREFIX; it must not add a
+        # second copy beside a custom install, in either layout.
+        self.make_legacy_2x_install()
+        located = {key: value for key, value in self.environment.items()
+                   if key not in {"PREFIX", "REMCTL_BIN_DIR", "REMCTL_APP_DIR"}}
+        upgraded = self.run_script(INSTALL, "--shell-completions", "none", environment=located)
+        self.assertIn(f"commands in {self.bin}", upgraded.stdout)
+        self.assert_installed_contract()
+        custom = self.prefix / "tools"
+        moved = dict(self.environment, REMCTL_BIN_DIR=str(custom))
+        self.run_script(INSTALL, "--shell-completions", "none", environment=moved)
+        self.assertEqual(os.listdir(self.bin), [])
+        self.bin = custom
+        self.assert_installed_contract()
+        again = self.run_script(INSTALL, "--shell-completions", "none", environment=located)
+        self.assertIn(f"commands in {custom}", again.stdout)
+        self.assert_installed_contract()
+        # The same folder spelled differently is not a move: the commands stay.
+        alias = self.prefix / "tools-link"
+        alias.symlink_to(custom)
+        for spelling in (f"{custom}/", str(alias), str(self.prefix / "TOOLS")):
+            self.run_script(INSTALL, "--shell-completions", "none", environment=dict(self.environment, REMCTL_BIN_DIR=spelling))
+            self.assertEqual(sorted(os.listdir(custom)), ["rctl", "remctl", "reminders"], spelling)
+            self.assertEqual(os.readlink(custom / "remctl"), str(self.client / "remctl"), spelling)
+        self.run_script(INSTALL, "--shell-completions", "none", environment=moved)
+        self.assert_installed_contract()
+        self.assertFalse((self.prefix / "bin" / "remctl").exists())
+        self.run_script(UNINSTALL, "--keep-config", environment=located)
+        self.assertEqual(os.listdir(custom), [])
+        self.assertFalse(self.client.exists())
+        self.assertFalse(self.app.exists())
+
+    def test_old_custom_commands_folder_on_path_is_upgraded_in_place(self) -> None:
+        # #86: a 2.7.2 install with REMCTL_BIN_DIR outside PREFIX has no record of
+        # that folder; its marker naming the app finds it on PATH.
+        self.bin = self.prefix / "mybin"
+        self.environment["REMCTL_BIN_DIR"] = str(self.bin)
+        self.make_legacy_2x_install()
+        located = {key: value for key, value in self.environment.items()
+                   if key not in {"PREFIX", "REMCTL_BIN_DIR", "REMCTL_APP_DIR"}}
+        located["PATH"] = f"{self.bin}:{os.environ.get('PATH', '')}"
+        # The uninstaller finds it the same way.
+        removed = self.run_script(UNINSTALL, "--dry-run", "--keep-config", environment=located)
+        self.assertIn(str(self.bin / "remctl_mcp.py"), removed.stdout)
+        upgraded = self.run_script(INSTALL, "--shell-completions", "none", environment=located)
+        self.assertIn(f"commands in {self.bin}", upgraded.stdout)
+        self.assert_installed_contract()
+        self.assertFalse((self.prefix / "bin").exists())
+
+    def test_unreadable_install_record_is_repaired_after_a_yes_in_terminal(self) -> None:
+        # The record's files go to the Trash after a yes; the links it described
+        # point only into the client folder and must not block the reinstall.
+        self.run_script(INSTALL, "--shell-completions", "none")
+        record = self.client / ".remctl-install-manifest.json"
+        record.chmod(0o644)
+        refused = self.run_script(INSTALL, "--shell-completions", "none", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(str(record), refused.stdout)
+        self.assertNotIn(str(self.bin / "remctl"), refused.stdout)
+        status, output = self.run_in_terminal(
+            "--shell-completions", "none", answer="y", prompt=b"Move them to the Trash"
+        )
+        self.assertEqual(status, 0, output)
+        self.assert_installed_contract()
+        # The same repair when the remctl link is gone too.
+        record.chmod(0o644)
+        (self.bin / "remctl").unlink()
+        status, output = self.run_in_terminal(
+            "--shell-completions", "none", answer="y", prompt=b"Move them to the Trash"
+        )
+        self.assertEqual(status, 0, output)
+        self.assert_installed_contract()
+
+    def test_found_commands_folder_is_never_the_client_folder(self) -> None:
+        # With an unreadable record, discovery finds a custom commands folder by
+        # its link into the client folder, even with the client folder on PATH.
+        self.bin = self.prefix / "mybin"
+        self.environment["REMCTL_BIN_DIR"] = str(self.bin)
+        self.run_script(INSTALL, "--shell-completions", "none")
+        (self.client / ".remctl-install-manifest.json").write_text("{not json")
+        located = {key: value for key, value in self.environment.items()
+                   if key not in {"PREFIX", "REMCTL_BIN_DIR", "REMCTL_APP_DIR"}}
+        located["PATH"] = f"{self.client}:{self.bin}:{os.environ.get('PATH', '')}"
+        dry = self.run_script(INSTALL, "--dry-run", "--shell-completions", "none", environment=located)
+        self.assertIn(f"commands in {self.bin} and the app", dry.stdout)
+        self.assertFalse((self.prefix / "bin").exists())
+
+    def test_install_and_uninstall_share_one_location_finder(self) -> None:
+        def finder(path: Path) -> str:
+            return path.read_text().split("find_existing_install() {", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(finder(INSTALL), finder(UNINSTALL))
+
+    def test_unmanifested_host_requires_explicit_one_time_adoption(self) -> None:
+        self.make_legacy_2x_install()
         (self.bin / ".remctl-install-manifest.json").unlink()
 
         refused = self.run_script(
@@ -623,7 +807,7 @@ class InstallerLifecycleTests(unittest.TestCase):
                                             capture_output=True).stdout for name in scripts}
         except (OSError, subprocess.CalledProcessError):
             self.skipTest("the v1.7.1 tag is not available")
-        self.run_script(INSTALL, "--shell-completions", "none")
+        self.make_legacy_2x_install()
         shutil.rmtree(self.app)
         self.agent.unlink()
         kept = set(scripts) | {"remctl-bridge", "remctl-private", "remctl-permissions", "remctl-permissions-icon.png"}

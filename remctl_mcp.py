@@ -2618,13 +2618,66 @@ def _codex_server_entry(text: str) -> dict[str, Any] | None:
     return entry if isinstance(entry, dict) else None
 
 
+def _mcp_json_server_entry(text: str) -> dict[str, Any] | None:
+    """The `mcpServers.remctl` entry of a project's .mcp.json, when the file parses; else None."""
+
+    try:
+        data = json.loads(text or "{}")
+    except ValueError:
+        return None
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    entry = servers.get(SERVER_NAME) if isinstance(servers, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def _project_server(projects: Any, relative: str, read_entry: Callable[[str], dict[str, Any] | None]) -> dict[str, Any] | None:
+    """The first RemCTL server in the config file a known project keeps at `relative`.
+
+    `projects` is a client's table of folders it has opened, keyed by path. Many
+    of those folders are gone or have no such file, so unreadable files are skipped.
+    """
+
+    for project in projects if isinstance(projects, dict) else ():
+        if not isinstance(project, str) or not os.path.isabs(project):
+            continue
+        path = Path(project) / relative
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (OSError, ValueError):
+            continue
+        server = read_entry(text)
+        if server is not None:
+            return {"configured": True, "scope": "project", "project": str(project), "path": str(path), "server": server}
+    return None
+
+
+def _same_cli_args(args: Any, expected: list[str]) -> bool:
+    """Whether a registered server runs this RemCTL.
+
+    Since 2.7.3 ~/bin/remctl is a link into RemCTL's private folder, and apps
+    registered before then still name the link. Both paths reach the same file.
+    """
+
+    args = list(args) if isinstance(args, list) else []
+    if args == expected:
+        return True
+    if len(args) != len(expected) or args[1:] != expected[1:] or not isinstance(args[0], str):
+        return False
+    try:
+        return Path(args[0]).expanduser().resolve() == Path(expected[0]).resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def registration_status(cli_path: Path | None = None, *, claude_config: Path | None = None,
                         codex_config: Path | None = None, desktop_config: Path | None = None,
                         claude_settings: Path | None = None) -> list[dict[str, Any]]:
     """Read each client's configuration directly; no client process is spawned.
 
-    `configured` means a server RemCTL added to the client's own config. `plugin`
-    names the RemCTL plugin when the client runs one, which brings its own server.
+    `configured` means a RemCTL server in the client's config: user-wide, Claude
+    Code's local scope, or a known project's own file (`scope` and `project` say
+    which, and `path` names that file). `plugin` names the RemCTL plugin when the
+    client runs one, which brings its own server.
     """
 
     entries: list[dict[str, Any]] = []
@@ -2642,6 +2695,14 @@ def registration_status(cli_path: Path | None = None, *, claude_config: Path | N
                 if isinstance(project_servers, dict) and SERVER_NAME in project_servers:
                     claude_entry.update(configured=True, scope="local", project=project, server=project_servers[SERVER_NAME])
                     break
+            else:
+                # A project can turn its .mcp.json server off in Claude Code.
+                projects = config.get("projects")
+                enabled = {path: value for path, value in (projects.items() if isinstance(projects, dict) else ())
+                           if not (isinstance(value, dict) and any(
+                               isinstance(value.get(key), list) and SERVER_NAME in value[key]
+                               for key in ("disabledMcpjsonServers", "disabledMcpServers")))}
+                claude_entry.update(_project_server(enabled, ".mcp.json", _mcp_json_server_entry) or {})
     except ValueError as exc:
         claude_entry["error"] = str(exc)
     entries.append(claude_entry)
@@ -2659,6 +2720,13 @@ def registration_status(cli_path: Path | None = None, *, claude_config: Path | N
             server = _codex_server_entry(text)
             if server is not None:
                 codex_entry["server"] = server
+            if not codex_entry["configured"]:
+                # Codex has no local scope; a trusted project can carry its own .codex/config.toml.
+                projects = (_codex_config(text) or {}).get("projects")
+                # Codex reads a project's own config only once the project is trusted.
+                trusted = {path: value for path, value in (projects.items() if isinstance(projects, dict) else ())
+                           if isinstance(value, dict) and value.get("trust_level") == "trusted"}
+                codex_entry.update(_project_server(trusted, ".codex/config.toml", _codex_server_entry) or {})
     entries.append(codex_entry)
 
     desktop_path = desktop_config or CLAUDE_DESKTOP_CONFIG
@@ -2673,7 +2741,7 @@ def registration_status(cli_path: Path | None = None, *, claude_config: Path | N
     entries.append(desktop_entry)
 
     for entry in entries:
-        # User scope only: install_claude_code leaves a --scope local server alone.
+        # User scope only: install leaves a local or project server alone.
         if entry.get("plugin") and entry["configured"] and entry.get("scope", "user") == "user":
             entry["current"] = False
             entry["staleReason"] = "duplicate"
@@ -2686,7 +2754,7 @@ def registration_status(cli_path: Path | None = None, *, claude_config: Path | N
                 continue
             # Any working interpreter will do. Comparing it with the Python that runs
             # this check flags every app that was registered from a different one.
-            if list(server.get("args") or []) != expected_args:
+            if not _same_cli_args(server.get("args"), expected_args):
                 problem = "different_cli"
             else:
                 problem = interpreter_problem(server.get("command"))

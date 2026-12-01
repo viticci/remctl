@@ -15,7 +15,8 @@ Options:
   -h, --help      Show this help text
 
 PREFIX, REMCTL_BIN_DIR, REMCTL_APP_DIR, and REMCTL_LAUNCH_AGENT_DIR select
-the same destinations as install.sh. Full Disk Access, Reminders, and Automation
+the same destinations as install.sh. Without them, the uninstaller finds the
+installed RemCTL from its LaunchAgent. Full Disk Access, Reminders, and Automation
 grants for the signed RemCTL Capability Host are left unchanged.
 EOF
 }
@@ -32,17 +33,77 @@ RED='\033[38;2;224;47;55m'; GREEN='\033[38;2;97;187;70m'; YELLOW='\033[38;2;253;
 BLUE='\033[38;2;0;157;220m'; DIM='\033[2m'; BOLD='\033[1m'; RESET='\033[0m'
 fail() { echo -e "${RED}ERROR:${RESET} $*" >&2; exit 1; }
 
+LAUNCH_AGENT_DIR="${REMCTL_LAUNCH_AGENT_DIR:-$HOME/Library/LaunchAgents}"
+AGENT_LABEL="net.macstories.remctl.capability-host"
+# An upgrade or uninstall that names no location reuses the installed RemCTL's,
+# so the disk image's Install RemCTL doesn't add a second copy beside a custom
+# one. The host's LaunchAgent records the app and the PREFIX-based socket; the
+# client folder's manifest records the commands folder. Every path found here
+# still goes through the ownership checks. install.sh and uninstall.sh carry
+# the same function; a test keeps them identical.
+# Prints PREFIX, the app folder, and the commands folder (empty when not found).
+find_existing_install() {
+    local agent="$LAUNCH_AGENT_DIR/$AGENT_LABEL.plist" host socket prefix app_dir client bin_dir="" candidate manifest marker
+    local host_suffix="/RemCTL Capability Host.app/Contents/MacOS/RemCTL Capability Host"
+    local socket_suffix="/Library/Application Support/RemCTL/capability-host.sock"
+    local -a candidates path_entries
+    [[ -f "$agent" && ! -L "$agent" ]] || return 1
+    host="$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$agent" 2>/dev/null)" || return 1
+    socket="$(/usr/bin/plutil -extract ProgramArguments.3 raw -o - "$agent" 2>/dev/null)" || return 1
+    [[ "$host" == /*"$host_suffix" && "$socket" == /*"$socket_suffix" ]] || return 1
+    [[ "$host$socket" != *$'\n'* ]] || return 1
+    app_dir="${host%"$host_suffix"}"; prefix="${socket%"$socket_suffix"}"
+    [[ -n "$app_dir" && -n "$prefix" ]] || return 1
+    client="$prefix/Library/Application Support/RemCTL/Client"
+    manifest="$client/.remctl-install-manifest.json"
+    if [[ -f "$manifest" && ! -L "$manifest" ]]; then
+        bin_dir="$(/usr/bin/plutil -extract binDir raw -o - "$manifest" 2>/dev/null || true)"
+        [[ "$bin_dir" == /* && "$bin_dir" != *$'\n'* ]] || bin_dir=""
+    fi
+    if [[ -z "$bin_dir" ]]; then
+        # No readable record: look where the commands could be, in the PREFIX's
+        # bin, ~/.local/bin for the home PREFIX, then each PATH folder. A folder
+        # counts if it holds this install's link into the client folder (2.7.3
+        # and later) or, before 2.7.3, this user's one-line marker naming the app.
+        candidates=("$prefix/bin")
+        if [[ "$prefix" == "$HOME" ]]; then candidates+=("$HOME/.local/bin"); fi
+        IFS=: read -r -a path_entries <<< "${PATH:-}"
+        candidates+=(${path_entries[@]+"${path_entries[@]}"})
+        for candidate in "${candidates[@]}"; do
+            [[ "$candidate" == /* && -d "$candidate" ]] || continue
+            while [[ "$candidate" == */ && "$candidate" != "/" ]]; do candidate="${candidate%/}"; done
+            if [[ -d "$client" && "$candidate" -ef "$client" ]]; then continue; fi
+            if [[ -L "$candidate/remctl" && "$(readlink "$candidate/remctl")" == "$client/remctl" ]]; then
+                bin_dir="$candidate"; break
+            fi
+            marker="$candidate/.remctl-capability-host-app"
+            if [[ -f "$marker" && ! -L "$marker" && -O "$marker" && "$(wc -l < "$marker" | tr -d ' ')" == "1" &&
+                  "$(sed -n '1p' "$marker")" == "$app_dir/RemCTL Capability Host.app" ]]; then
+                bin_dir="$candidate"; break
+            fi
+        done
+    fi
+    printf '%s\n%s\n%s\n' "$prefix" "$app_dir" "$bin_dir"
+}
 PREFIX_WAS_SET=0
 if [[ -n "${PREFIX+x}" ]]; then PREFIX_WAS_SET=1; fi
+FOUND_BIN_DIR=""
+EXISTING_INSTALL=""
+if [[ "$PREFIX_WAS_SET" == "0" && -z "${REMCTL_BIN_DIR:-}" && -z "${REMCTL_APP_DIR:-}" ]] && EXISTING_INSTALL="$(find_existing_install)"; then
+    PREFIX="$(sed -n '1p' <<< "$EXISTING_INSTALL")"
+    REMCTL_APP_DIR="$(sed -n '2p' <<< "$EXISTING_INSTALL")"
+    FOUND_BIN_DIR="$(sed -n '3p' <<< "$EXISTING_INSTALL")"
+fi
 PREFIX="${PREFIX:-$HOME}"
 APP_DIR="${REMCTL_APP_DIR:-$PREFIX/Applications}"
-LAUNCH_AGENT_DIR="${REMCTL_LAUNCH_AGENT_DIR:-$HOME/Library/LaunchAgents}"
 APP_PATH="$APP_DIR/RemCTL Capability Host.app"
 HOST_EXECUTABLE="$APP_PATH/Contents/MacOS/RemCTL Capability Host"
-AGENT_LABEL="net.macstories.remctl.capability-host"
 AGENT_PATH="$LAUNCH_AGENT_DIR/$AGENT_LABEL.plist"
 SOCKET_PATH="$PREFIX/Library/Application Support/RemCTL/capability-host.sock"
 SUPPORT_DIR="$(dirname "$SOCKET_PATH")"
+# Since 2.7.3 RemCTL's files live here, and the commands folder holds three links.
+CLIENT_DIR="$SUPPORT_DIR/Client"
+CLIENT_MANIFEST="$CLIENT_DIR/.remctl-install-manifest.json"
 CONFIG_BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
 CONFIG_DIR="${REMCTL_CONFIG_DIR:-$CONFIG_BASE/remctl}"
 SKIP_LAUNCHSERVICES="${REMCTL_SKIP_LAUNCHSERVICES:-0}"
@@ -52,9 +113,20 @@ if [[ -n "${REMCTL_BIN_DIR:-}" ]]; then
     BIN_DIRS=("$REMCTL_BIN_DIR")
 elif [[ "$PREFIX_WAS_SET" == "1" ]]; then
     BIN_DIRS=("$PREFIX/bin")
+elif [[ -n "$FOUND_BIN_DIR" ]]; then
+    BIN_DIRS=("$FOUND_BIN_DIR")
+elif [[ "$PREFIX" != "$HOME" ]]; then
+    # Found from the LaunchAgent: a custom PREFIX, as if it had been given.
+    BIN_DIRS=("$PREFIX/bin")
 else
     BIN_DIRS=("$HOME/bin" "$HOME/.local/bin")
 fi
+# Where the client manifest says the commands are, when it can be read.
+RECORDED_BIN_DIR=""
+if [[ -f "$CLIENT_MANIFEST" && ! -L "$CLIENT_MANIFEST" ]]; then
+    RECORDED_BIN_DIR="$(/usr/bin/plutil -extract binDir raw -o - "$CLIENT_MANIFEST" 2>/dev/null || true)"
+fi
+[[ "$RECORDED_BIN_DIR" == /* && "$RECORDED_BIN_DIR" != *$'\n'* ]] || RECORDED_BIN_DIR=""
 
 if [[ "$SKIP_LAUNCHSERVICES" == "1" && "$PREFIX" == "$HOME" ]]; then
     fail "REMCTL_SKIP_LAUNCHSERVICES is allowed only with a non-home PREFIX."
@@ -69,6 +141,12 @@ raise SystemExit(0 if valid else 1)
 PYTHON
     then
         fail "Temp-prefix simulation requires a LaunchAgent directory under PREFIX after resolving symlinks; set REMCTL_LAUNCH_AGENT_DIR."
+    fi
+    # A simulation may only reuse a found install inside its own temp PREFIX.
+    if [[ -n "${EXISTING_INSTALL:-}" ]]; then
+        for path in "${BIN_DIRS[@]}" ${RECORDED_BIN_DIR:+"$RECORDED_BIN_DIR"} "$APP_DIR"; do
+            [[ "$path" == "$PREFIX"/* ]] || fail "Temp-prefix simulation keeps every found destination under PREFIX."
+        done
     fi
 fi
 
@@ -196,6 +274,36 @@ raise SystemExit(0 if valid else 1)
 PY
 }
 
+# The 2.7.3 layout: a version 2 manifest in the client folder lists its files
+# and the three links in the commands folder.
+client_owned() {
+    [[ -e "$CLIENT_MANIFEST" || -L "$CLIENT_MANIFEST" ]] || return 1
+    "$UNINSTALL_PYTHON" -B -I -S - "$CLIENT_DIR" "$CLIENT_MANIFEST" <<'PY'
+import hashlib,json,os,stat,sys
+root,manifest=sys.argv[1:]
+managed={"remctl","remctl_runtime.py","remctl_images.py","remctl_serialization.py","remctl_smart_lists.py","remctl_broker.py","remctl_capability_policy.py","remctl_capabilities.py","remctl_mcp.py","remctl_events.py","remctl_workspace.py","remctl_plugin.py","remctl_workspace.html","remctl-list-symbols.json","remctl-list-artwork","remctl_mcp_widget.html","remctl-mcp-icon.png","remctl-mcp-icon-512.png","remctl-bridge","remctl-private","remctl-permissions","remctl-permissions-icon.png",".remctl-capability-host-app",".remctl-capability-host-signing-identity","completions/_remctl","completions/_rctl","completions/_reminders"}
+def match(name,item):
+ p=os.path.join(root,name)
+ try: m=os.lstat(p)
+ except OSError:return False
+ if item.get("type")!="file" or not stat.S_ISREG(m.st_mode) or stat.S_ISLNK(m.st_mode):return False
+ with open(p,"rb") as h:d=hashlib.sha256(h.read()).hexdigest()
+ return d==item.get("sha256")
+try:
+ m=os.lstat(manifest)
+ if (not stat.S_ISREG(m.st_mode) or stat.S_ISLNK(m.st_mode) or m.st_uid!=os.getuid() or stat.S_IMODE(m.st_mode)!=0o600):raise ValueError
+ value=json.load(open(manifest,encoding="utf-8")); entries=value["entries"]
+ valid=value.get("version")==2 and isinstance(entries,dict) and all(isinstance(item,dict) for item in entries.values())
+ valid=valid and not(set(entries)-managed)
+ # A listed file that is already gone is fine; a changed or unlisted one is not.
+ changed=sorted(n for n in managed if os.path.lexists(os.path.join(root,n)) and (n not in entries or not match(n,entries[n])))
+ if changed:print("Changed since RemCTL installed them: "+", ".join(os.path.join(root,n) for n in changed),file=sys.stderr)
+ valid=valid and not changed
+except (OSError,ValueError,KeyError,TypeError,json.JSONDecodeError):valid=False
+raise SystemExit(0 if valid else 1)
+PY
+}
+
 job_loaded() {
     launchctl print "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1
 }
@@ -275,8 +383,12 @@ check_backup() {
         fail "Unresolved installer backup found: $1.remctl-transaction-backup. Re-run install.sh only after recovering that exact transaction."
 }
 check_backup "$APP_PATH"; check_backup "$AGENT_PATH"; check_backup "$ORIGINAL_AGENT_PATH"; check_backup "$LEGACY_AGENT_PATH"
-for bin_dir in "${BIN_DIRS[@]}"; do
+for bin_dir in "${BIN_DIRS[@]}" ${RECORDED_BIN_DIR:+"$RECORDED_BIN_DIR"}; do
     for name in "${FILES[@]}"; do check_backup "$bin_dir/$name"; done
+done
+for name in "${FILES[@]}"; do
+    case "$name" in rctl|reminders) continue ;; esac
+    check_backup "$CLIENT_DIR/$name"
 done
 
 echo ""; echo -e "${BOLD}RemCTL Uninstaller${RESET}"
@@ -289,6 +401,11 @@ OWNED_BIN_COUNT=0
 for bin_dir in "${BIN_DIRS[@]}"; do
     if bin_owned "$bin_dir"; then OWNED_BIN_COUNT=$((OWNED_BIN_COUNT + 1)); fi
 done
+CLIENT_OWNED=0
+if client_owned; then CLIENT_OWNED=1; OWNED_BIN_COUNT=$((OWNED_BIN_COUNT + 1))
+elif [[ -e "$CLIENT_MANIFEST" || -L "$CLIENT_MANIFEST" || -e "$CLIENT_DIR/remctl" || -L "$CLIENT_DIR/remctl" ]]; then
+    fail "RemCTL's files in $CLIENT_DIR don't match its install record (listed above); nothing was removed. Move the listed files out of that folder, or reinstall RemCTL, then run the uninstaller again."
+fi
 if [[ "$OWNED_BIN_COUNT" -eq 0 ]]; then
     if [[ -e "$APP_PATH" || -L "$APP_PATH" || -e "$AGENT_PATH" || -L "$AGENT_PATH" || -e "$SOCKET_PATH" || -L "$SOCKET_PATH" ]]; then
         fail "Capability-host artifacts exist without an exact installer ownership marker; nothing was removed. Move any files listed above out of your bin folder and run the uninstaller again."
@@ -377,7 +494,7 @@ for bin_dir in "${BIN_DIRS[@]}"; do
         case "$name" in rctl|reminders|.remctl-install-manifest.json) continue ;; esac
         remove_file "$bin_dir/$name"
     done
-    for module in remctl_runtime remctl_images remctl_serialization remctl_smart_lists remctl_broker remctl_capability_policy remctl_capabilities remctl_mcp remctl_workspace remctl_plugin; do
+    for module in remctl_runtime remctl_images remctl_serialization remctl_smart_lists remctl_broker remctl_capability_policy remctl_capabilities remctl_mcp remctl_events remctl_workspace remctl_plugin; do
         for cache_path in "$bin_dir/__pycache__/${module}.cpython-"*.pyc; do
             [[ -e "$cache_path" || -L "$cache_path" ]] && remove_file "$cache_path"
         done
@@ -388,6 +505,29 @@ for bin_dir in "${BIN_DIRS[@]}"; do
     # Keep ownership evidence until every artifact it describes is gone.
     remove_file "$bin_dir/.remctl-install-manifest.json"
 done
+
+if [[ "$CLIENT_OWNED" == "1" ]]; then
+    echo -e "${BLUE}→${RESET} Checking $CLIENT_DIR"
+    # The commands' links, only where they still point at this install.
+    if [[ -n "$RECORDED_BIN_DIR" && -L "$RECORDED_BIN_DIR/remctl" && "$(readlink "$RECORDED_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]; then
+        remove_file "$RECORDED_BIN_DIR/remctl"
+        remove_alias "$RECORDED_BIN_DIR/rctl"; remove_alias "$RECORDED_BIN_DIR/reminders"
+    fi
+    for name in "${FILES[@]}"; do
+        case "$name" in rctl|reminders|.remctl-install-manifest.json) continue ;; esac
+        remove_file "$CLIENT_DIR/$name"
+    done
+    for module in remctl_runtime remctl_images remctl_serialization remctl_smart_lists remctl_broker remctl_capability_policy remctl_capabilities remctl_mcp remctl_events remctl_workspace remctl_plugin; do
+        for cache_path in "$CLIENT_DIR/__pycache__/${module}.cpython-"*.pyc; do
+            [[ -e "$cache_path" || -L "$cache_path" ]] && remove_file "$cache_path"
+        done
+    done
+    remove_empty_dir "$CLIENT_DIR/completions"
+    remove_empty_dir "$CLIENT_DIR/__pycache__"
+    # Keep ownership evidence until every artifact it describes is gone.
+    remove_file "$CLIENT_MANIFEST"
+    remove_empty_dir "$CLIENT_DIR"
+fi
 
 if [[ -e "$AGENT_PATH" || -L "$AGENT_PATH" ]]; then
     agent_owned || fail "Refusing to remove a LaunchAgent that does not match the RemCTL contract: $AGENT_PATH"

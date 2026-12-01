@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""remctl — Power-user Reminders CLI v2.7.2
+"""remctl — Power-user Reminders CLI v2.7.3
 
 Normal installed commands run through the signed RemCTL Capability Host, which
 owns database, Reminders, and Automation access. The client supports Python
@@ -68,7 +68,7 @@ try:
 except ImportError:
     _cal = None
 
-VERSION = "2.7.2"
+VERSION = "2.7.3"
 PRIVATE_PROTOCOL_VERSION = 2
 RECOVERY_PRIVATE_PROTOCOL_VERSION = 3
 SMART_LIST_SECTION_PRIVATE_PROTOCOL_VERSION = 4
@@ -13778,6 +13778,32 @@ def current_cli_path():
     return Path(__file__).resolve()
 
 
+def public_command_dir():
+    """The folder a person runs remctl from.
+
+    Since 2.7.3 ~/bin/remctl is a link into RemCTL's private client folder, which
+    must never go on PATH. When this run started through such a link, name the
+    link's folder.
+    """
+    here = Path(__file__).resolve()
+    invoked = sys.argv[0] if sys.argv else ""
+    if invoked:
+        path = Path(os.path.abspath(invoked))
+        try:
+            if path.resolve() == here and path.parent.resolve() != here.parent:
+                return path.parent
+        except (OSError, RuntimeError):
+            pass
+    # Run from the client folder itself: name the commands folder its install record lists.
+    try:
+        recorded = json.loads((here.parent / ".remctl-install-manifest.json").read_text(encoding="utf-8")).get("binDir")
+    except (OSError, ValueError, AttributeError):
+        recorded = None
+    if isinstance(recorded, str) and os.path.isabs(recorded):
+        return Path(recorded)
+    return current_cli_path().parent
+
+
 def current_bridge_path():
     override = os.environ.get("REMCTL_BRIDGE_PATH")
     if override:
@@ -14015,7 +14041,7 @@ def gather_doctor_checks(capability_host=None):
         "cli",
         "ok" if cli_path.exists() else "fail",
         str(cli_path) + ("" if cli_on_path else " (not on this process's PATH)"),
-        f"Add {cli_path.parent} to PATH." if path_hint_useful or not cli_path.exists() else None,
+        f"Add {public_command_dir()} to PATH." if path_hint_useful or not cli_path.exists() else None,
     )
     if path_hint_useful and cli_path.exists():
         checks[-1]["status"] = "warn"
@@ -14177,27 +14203,38 @@ def gather_doctor_checks(capability_host=None):
     else:
         mcp_clients = overview["clients"]
         tailscale = overview.get("tailscale") or {}
-        connected = [client["name"] + (" (plugin)" if client.get("plugin") else "")
+        connected = [client["name"] + " (plugin)" if client.get("plugin") else mcp_client_label(client)
                      for client in mcp_clients if client["configured"] and client.get("current") is not False]
         stale = [client for client in mcp_clients if client["configured"] and client.get("current") is False]
         installed = [client["name"] for client in mcp_clients if client["installed"]]
         if tailscale.get("configured") and tailscale.get("active"):
             connected.append(f"tailnet devices at {tailscale.get('url')}")
         if stale:
-            add(
-                "mcp_clients",
-                "warn",
-                mcp_stale_clients_text(stale),
-                "Run `remctl mcp install` to update the connected apps.",
-            )
+            fix = "Run `remctl mcp install` to update the connected apps."
+            # A plain `remctl mcp install` adds a user-wide connection; it doesn't repair a project's.
+            scoped = [client["configPath"] for client in stale if client.get("scope") == "project"]
+            local = [client["project"] for client in stale if client.get("scope") == "local"]
+            steps = []
+            if scoped:
+                steps.append(f"Update the remctl entry in {', '.join(scoped)}; `remctl mcp config` prints the current one.")
+            if local:
+                steps.append(f"Run `remctl mcp install --client claude-code --scope local` in {', '.join(local)}.")
+            if steps:
+                if len(scoped) + len(local) < len(stale):
+                    steps.append(fix)
+                fix = " ".join(steps)
+            add("mcp_clients", "warn", mcp_stale_clients_text(stale), fix)
         elif connected:
             add("mcp_clients", "ok", "MCP server connected to " + ", ".join(connected), None)
         elif installed:
             add(
                 "mcp_clients",
                 "warn",
-                "MCP server not connected to " + ", ".join(installed),
-                "Run `remctl mcp install` (or `remctl onboard`) to connect AI apps.",
+                "No user, local, or known project MCP connection found for " + ", ".join(installed),
+                "Run `remctl mcp install` (or `remctl onboard`) to connect AI apps for your whole account. "
+                "To connect one project only, run `remctl mcp install --client claude-code --scope project` "
+                "(or `--scope local`) in its folder; for Codex, paste the output of "
+                "`remctl mcp config --format toml` into its `.codex/config.toml`.",
             )
         else:
             add("mcp_clients", "ok", "No supported AI app detected; `remctl mcp config` prints a generic snippet", None)
@@ -14709,11 +14746,18 @@ def mcp_connected_text(client):
     return "connected through the RemCTL plugin" if client.get("plugin") else "connected"
 
 
+def mcp_client_label(client):
+    """The app's name, plus the project its connection is limited to, as in `Claude Code (project: /path)`."""
+    if client.get("project"):
+        return f"{client['name']} ({client.get('scope')}: {client['project']})"
+    return client["name"]
+
+
 def mcp_stale_clients_text(stale):
     """One doctor sentence per reason, naming the apps that reason applies to."""
     groups = {}
     for client in stale:
-        groups.setdefault(mcp_stale_reason(client), []).append(client["name"])
+        groups.setdefault(mcp_stale_reason(client), []).append(mcp_client_label(client))
     return "; ".join(f"MCP connection {reason}: {', '.join(names)}" for reason, names in groups.items())
 
 
@@ -14731,6 +14775,8 @@ def mcp_overview(cli_path=None):
             # The RemCTL plugin connects its app on its own; `configured` covers both routes.
             "configured": bool(entry.get("configured") or entry.get("plugin")),
             "plugin": entry.get("plugin"),
+            "scope": entry.get("scope"),
+            "project": entry.get("project"),
             "current": entry.get("current"),
             "staleReason": entry.get("staleReason"),
             "configPath": entry.get("path"),
@@ -15036,14 +15082,21 @@ def cmd_mcp(a):
             if client["configured"] and client.get("current") is not False:
                 state = C.green(mcp_connected_text(client))
             elif client["configured"]:
-                state = C.yellow(f"connected, but it {mcp_stale_reason(client)}; rerun remctl mcp install")
+                if client.get("scope") == "project":
+                    fix = f"update the remctl entry in {client.get('configPath')}"
+                elif client.get("scope") == "local":
+                    fix = "rerun remctl mcp install --client claude-code --scope local in that folder"
+                else:
+                    fix = "rerun remctl mcp install"
+                state = C.yellow(f"connected, but it {mcp_stale_reason(client)}; {fix}")
             elif not client["installed"]:
                 state = C.dim("not installed")
             else:
                 state = C.yellow("not connected")
-            print(f"  {client['name']}: {state}")
+            print(f"  {mcp_client_label(client)}: {state}")
         print(f"  Your other devices (Tailscale): {tailscale_state_text(overview['tailscale'])}")
-        print(C.dim("Connect with `remctl mcp install`; get a generic snippet with `remctl mcp config`."))
+        print(C.dim("Connect with `remctl mcp install` (Claude Code also takes `--scope project` or `--scope local`); "
+                    "get a generic snippet with `remctl mcp config`."))
         return
 
     if action == "token":

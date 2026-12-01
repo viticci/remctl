@@ -33,13 +33,18 @@ Options:
   -h, --help                  Show this help text
 
 Environment:
-  PREFIX                      Install root (default: $HOME)
-  REMCTL_BIN_DIR              CLI directory (default: PREFIX/bin)
+  PREFIX                      Install root (default: $HOME, or the existing install's)
+  REMCTL_BIN_DIR              Commands folder for remctl, rctl, reminders (default: PREFIX/bin)
   REMCTL_APP_DIR              App directory (default: PREFIX/Applications)
   REMCTL_LAUNCH_AGENT_DIR     LaunchAgent directory (default: HOME/Library/LaunchAgents)
   REMCTL_CAPABILITY_PYTHON    Protected Python 3.13+ used by the signed host
   REMCTL_CODESIGN_IDENTITY    Stable signing identity (explicit selection wins)
   REMCTL_SIGNING_DIRECTORY    Persistent free-build key (default: Library/Application Support/RemCTL Signing)
+
+Only the three commands go in the commands folder; the rest of RemCTL goes in
+PREFIX/Library/Application Support/RemCTL/Client. Without PREFIX,
+REMCTL_BIN_DIR, or REMCTL_APP_DIR, an upgrade keeps the existing install's
+location.
 
 The default downloads the notarized release. --from-source needs Xcode Command
 Line Tools but no Apple account or paid membership. Both include Python and ask
@@ -79,28 +84,99 @@ fi
 case "$COMPLETION_SHELL" in auto|zsh|bash|fish|none) ;; *) echo "Invalid completion shell: $COMPLETION_SHELL" >&2; exit 2 ;; esac
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+LAUNCH_AGENT_DIR="${REMCTL_LAUNCH_AGENT_DIR:-$HOME/Library/LaunchAgents}"
+AGENT_LABEL="net.macstories.remctl.capability-host"
+
+# An upgrade or uninstall that names no location reuses the installed RemCTL's,
+# so the disk image's Install RemCTL doesn't add a second copy beside a custom
+# one. The host's LaunchAgent records the app and the PREFIX-based socket; the
+# client folder's manifest records the commands folder. Every path found here
+# still goes through the ownership checks. install.sh and uninstall.sh carry
+# the same function; a test keeps them identical.
+# Prints PREFIX, the app folder, and the commands folder (empty when not found).
+find_existing_install() {
+    local agent="$LAUNCH_AGENT_DIR/$AGENT_LABEL.plist" host socket prefix app_dir client bin_dir="" candidate manifest marker
+    local host_suffix="/RemCTL Capability Host.app/Contents/MacOS/RemCTL Capability Host"
+    local socket_suffix="/Library/Application Support/RemCTL/capability-host.sock"
+    local -a candidates path_entries
+    [[ -f "$agent" && ! -L "$agent" ]] || return 1
+    host="$(/usr/bin/plutil -extract ProgramArguments.0 raw -o - "$agent" 2>/dev/null)" || return 1
+    socket="$(/usr/bin/plutil -extract ProgramArguments.3 raw -o - "$agent" 2>/dev/null)" || return 1
+    [[ "$host" == /*"$host_suffix" && "$socket" == /*"$socket_suffix" ]] || return 1
+    [[ "$host$socket" != *$'\n'* ]] || return 1
+    app_dir="${host%"$host_suffix"}"; prefix="${socket%"$socket_suffix"}"
+    [[ -n "$app_dir" && -n "$prefix" ]] || return 1
+    client="$prefix/Library/Application Support/RemCTL/Client"
+    manifest="$client/.remctl-install-manifest.json"
+    if [[ -f "$manifest" && ! -L "$manifest" ]]; then
+        bin_dir="$(/usr/bin/plutil -extract binDir raw -o - "$manifest" 2>/dev/null || true)"
+        [[ "$bin_dir" == /* && "$bin_dir" != *$'\n'* ]] || bin_dir=""
+    fi
+    if [[ -z "$bin_dir" ]]; then
+        # No readable record: look where the commands could be, in the PREFIX's
+        # bin, ~/.local/bin for the home PREFIX, then each PATH folder. A folder
+        # counts if it holds this install's link into the client folder (2.7.3
+        # and later) or, before 2.7.3, this user's one-line marker naming the app.
+        candidates=("$prefix/bin")
+        if [[ "$prefix" == "$HOME" ]]; then candidates+=("$HOME/.local/bin"); fi
+        IFS=: read -r -a path_entries <<< "${PATH:-}"
+        candidates+=(${path_entries[@]+"${path_entries[@]}"})
+        for candidate in "${candidates[@]}"; do
+            [[ "$candidate" == /* && -d "$candidate" ]] || continue
+            while [[ "$candidate" == */ && "$candidate" != "/" ]]; do candidate="${candidate%/}"; done
+            if [[ -d "$client" && "$candidate" -ef "$client" ]]; then continue; fi
+            if [[ -L "$candidate/remctl" && "$(readlink "$candidate/remctl")" == "$client/remctl" ]]; then
+                bin_dir="$candidate"; break
+            fi
+            marker="$candidate/.remctl-capability-host-app"
+            if [[ -f "$marker" && ! -L "$marker" && -O "$marker" && "$(wc -l < "$marker" | tr -d ' ')" == "1" &&
+                  "$(sed -n '1p' "$marker")" == "$app_dir/RemCTL Capability Host.app" ]]; then
+                bin_dir="$candidate"; break
+            fi
+        done
+    fi
+    printf '%s\n%s\n%s\n' "$prefix" "$app_dir" "$bin_dir"
+}
+EXISTING_INSTALL=""
+if [[ -z "${PREFIX:-}" && -z "${REMCTL_BIN_DIR:-}" && -z "${REMCTL_APP_DIR:-}" ]] && EXISTING_INSTALL="$(find_existing_install)"; then
+    PREFIX="$(sed -n '1p' <<< "$EXISTING_INSTALL")"
+    REMCTL_APP_DIR="$(sed -n '2p' <<< "$EXISTING_INSTALL")"
+    REMCTL_BIN_DIR="$(sed -n '3p' <<< "$EXISTING_INSTALL")"
+    REMCTL_BIN_DIR="${REMCTL_BIN_DIR:-$PREFIX/bin}"
+    if [[ "$PREFIX" != "$HOME" || "$REMCTL_APP_DIR" != "$HOME/Applications" || "$REMCTL_BIN_DIR" != "$HOME/bin" ]]; then
+        echo "Upgrading the RemCTL installed with commands in $REMCTL_BIN_DIR and the app in $REMCTL_APP_DIR."
+    fi
+fi
 PREFIX="${PREFIX:-$HOME}"
 BIN_DIR="${REMCTL_BIN_DIR:-$PREFIX/bin}"
+while [[ "$BIN_DIR" == */ && "$BIN_DIR" != "/" ]]; do BIN_DIR="${BIN_DIR%/}"; done
 APP_DIR="${REMCTL_APP_DIR:-$PREFIX/Applications}"
-LAUNCH_AGENT_DIR="${REMCTL_LAUNCH_AGENT_DIR:-$HOME/Library/LaunchAgents}"
 CONFIG_BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
 CONFIG_DIR="${REMCTL_CONFIG_DIR:-$CONFIG_BASE/remctl}"
 APP_NAME="RemCTL Capability Host.app"
 APP_PATH="$APP_DIR/$APP_NAME"
 HOST_EXECUTABLE="$APP_PATH/Contents/MacOS/RemCTL Capability Host"
-AGENT_LABEL="net.macstories.remctl.capability-host"
 AGENT_PATH="$LAUNCH_AGENT_DIR/$AGENT_LABEL.plist"
 OLD_AGENT_PATH="$AGENT_PATH"
 SOCKET_PATH="$PREFIX/Library/Application Support/RemCTL/capability-host.sock"
-IDENTITY_MARKER="$BIN_DIR/.remctl-capability-host-signing-identity"
-APP_MARKER="$BIN_DIR/.remctl-capability-host-app"
-OWNERSHIP_MANIFEST="$BIN_DIR/.remctl-install-manifest.json"
+# The commands folder holds only remctl, rctl, and reminders. Everything they
+# run lives in a private folder beside the host's socket. Before 2.7.3 all of
+# it sat in the commands folder, which the "legacy" paths below describe.
+CLIENT_DIR="$PREFIX/Library/Application Support/RemCTL/Client"
+IDENTITY_MARKER="$CLIENT_DIR/.remctl-capability-host-signing-identity"
+OWNERSHIP_MANIFEST="$CLIENT_DIR/.remctl-install-manifest.json"
+LEGACY_IDENTITY_MARKER="$BIN_DIR/.remctl-capability-host-signing-identity"
+LEGACY_MANIFEST="$BIN_DIR/.remctl-install-manifest.json"
+# A source build keeps the certificate recorded by the last install, wherever it is.
+PRESERVED_IDENTITY_MARKER="$IDENTITY_MARKER"
+if [[ ! -f "$IDENTITY_MARKER" && -f "$LEGACY_IDENTITY_MARKER" ]]; then PRESERVED_IDENTITY_MARKER="$LEGACY_IDENTITY_MARKER"; fi
 SKIP_LAUNCHSERVICES="${REMCTL_SKIP_LAUNCHSERVICES:-0}"
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 RED='\033[38;2;224;47;55m'; GREEN='\033[38;2;97;187;70m'; YELLOW='\033[38;2;253;181;21m'
 BLUE='\033[38;2;0;157;220m'; BOLD='\033[1m'; DIM='\033[2m'; RESET='\033[0m'
 fail() { echo -e "${RED}ERROR:${RESET} $*" >&2; exit 1; }
+[[ ! -L "$PRESERVED_IDENTITY_MARKER" ]] || fail "Refusing a linked signing identity marker: $PRESERVED_IDENTITY_MARKER"
 
 [[ "$(uname -s 2>/dev/null || true)" == "Darwin" ]] || fail "RemCTL supports macOS only."
 NATIVE_ARCH="$(uname -m 2>/dev/null || true)"
@@ -112,8 +188,8 @@ if [[ "$FROM_SOURCE" == "1" ]]; then
     BUILD_OUTPUT="${BUILD_OUTPUT:-$SCRIPT_DIR/.build/source-$(date +%Y%m%d-%H%M%S)-$$}"
     build_args=(--output "$BUILD_OUTPUT")
     if [[ -n "${REMCTL_CODESIGN_IDENTITY:-}" ]]; then build_args+=(--identity "$REMCTL_CODESIGN_IDENTITY"); fi
-    if [[ -z "${REMCTL_CODESIGN_IDENTITY:-}" && -f "$IDENTITY_MARKER" && "$MIGRATE_SIGNING" != "1" ]]; then
-        build_args+=(--preserve-identity "$(cat "$IDENTITY_MARKER")")
+    if [[ -z "${REMCTL_CODESIGN_IDENTITY:-}" && -f "$PRESERVED_IDENTITY_MARKER" && "$MIGRATE_SIGNING" != "1" ]]; then
+        build_args+=(--preserve-identity "$(cat "$PRESERVED_IDENTITY_MARKER")")
     fi
     if [[ -n "${REMCTL_SIGNING_DIRECTORY:-}" ]]; then build_args+=(--signing-directory "$REMCTL_SIGNING_DIRECTORY"); fi
     python3 "$SCRIPT_DIR/scripts/build_distribution.py" "${build_args[@]}"
@@ -194,6 +270,10 @@ PYTHON
     fi
 elif [[ "$SKIP_LAUNCHSERVICES" == "1" ]]; then
     fail "REMCTL_SKIP_LAUNCHSERVICES is allowed only with a non-home PREFIX."
+fi
+# A simulation may only reuse a found install inside its own temp PREFIX.
+if [[ "$CAPABILITY_SIMULATION" == "1" && -n "${EXISTING_INSTALL:-}" && ( "$BIN_DIR" != "$PREFIX"/* || "$APP_DIR" != "$PREFIX"/* ) ]]; then
+    fail "Temp-prefix simulation keeps every found destination under PREFIX."
 fi
 if [[ "${REMCTL_TEST_PUBLISH_FAIL_AT:-0}" != "0" && "$CAPABILITY_SIMULATION" != "1" ]]; then
     fail "REMCTL_TEST_PUBLISH_FAIL_AT is restricted to temp-prefix simulation."
@@ -334,9 +414,9 @@ if [[ -n "$PREBUILT_APP" ]]; then
     SIGNING_SOURCE="verified prebuilt app"; SIGNING_IDENTITY="prebuilt"
 elif [[ -n "$SIGNING_IDENTITY" ]]; then
     SIGNING_SOURCE="REMCTL_CODESIGN_IDENTITY"
-elif [[ -f "$IDENTITY_MARKER" && ! -L "$IDENTITY_MARKER" ]]; then
-    SIGNING_IDENTITY="$(sed -n '1p' "$IDENTITY_MARKER")"
-    [[ "$(wc -l < "$IDENTITY_MARKER" | tr -d ' ')" -le 1 ]] || fail "Invalid preserved signing identity marker."
+elif [[ -f "$PRESERVED_IDENTITY_MARKER" && ! -L "$PRESERVED_IDENTITY_MARKER" ]]; then
+    SIGNING_IDENTITY="$(sed -n '1p' "$PRESERVED_IDENTITY_MARKER")"
+    [[ "$(wc -l < "$PRESERVED_IDENTITY_MARKER" | tr -d ' ')" -le 1 ]] || fail "Invalid preserved signing identity marker."
     SIGNING_SOURCE="preserved marker"
 else
     SIGNING_IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/^[[:space:]]*[0-9][0-9]*) \([0-9A-F][0-9A-F]*\) "Apple Development:.*$/\1/p' | head -n 1)"
@@ -367,7 +447,10 @@ echo -e "${DIM}Signing: $SIGNING_SOURCE${RESET}"; echo ""
 
 # Stage on the same filesystems as destinations so each publish is an atomic rename.
 mkdir -p "$BIN_DIR" "$APP_DIR" "$LAUNCH_AGENT_DIR"
+# The socket's folder must stay private to this user; the host checks for 0700.
+(umask 077 && mkdir -p "$CLIENT_DIR")
 BIN_STAGE="$(mktemp -d "$BIN_DIR/.remctl-stage.XXXXXX")"
+CLIENT_STAGE="$(mktemp -d "$CLIENT_DIR/.remctl-stage.XXXXXX")"
 APP_STAGE="$(mktemp -d "$APP_DIR/.remctl-app-stage.XXXXXX")"
 AGENT_STAGE="$(mktemp -d "$LAUNCH_AGENT_DIR/.remctl-agent-stage.XXXXXX")"
 BUILD_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/remctl-build.XXXXXX")"
@@ -376,8 +459,11 @@ TRANSACTION_ACTIVE=0; OLD_SERVICE_LOADED=0; SERVICE_QUIESCED=0; RECOVERY_FAILED=
 
 job_loaded() { launchctl print "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1; }
 transport_available() {
+    # A failed upgrade from 2.7.2 or earlier restores its broker to the commands folder.
+    local client="$CLIENT_DIR"
+    [[ -f "$client/remctl_broker.py" ]] || client="$BIN_DIR"
     REMCTL_CAPABILITY_HOST_APP="$APP_PATH" REMCTL_CAPABILITY_HOST_SOCKET="$SOCKET_PATH" \
-        "$CAPABILITY_PYTHON" -B -I -S -c 'import sys; sys.path.insert(0,sys.argv[1]); import remctl_broker; remctl_broker.ping(timeout=10)' "$BIN_DIR" >/dev/null 2>&1
+        "$CAPABILITY_PYTHON" -B -I -S -c 'import sys; sys.path.insert(0,sys.argv[1]); import remctl_broker; remctl_broker.ping(timeout=10)' "$client" >/dev/null 2>&1
 }
 wait_for_transport() {
     # Wait for the server to publish its socket before sending one bounded ping.
@@ -534,7 +620,9 @@ cleanup() {
         RECOVERY_FAILED=1
     fi
     if [[ "$RECOVERY_FAILED" != "1" ]]; then
-        rm -rf -- "$BIN_STAGE" "$APP_STAGE" "$AGENT_STAGE" "$BUILD_STAGE"
+        rm -rf -- "$BIN_STAGE" "$CLIENT_STAGE" "$APP_STAGE" "$AGENT_STAGE" "$BUILD_STAGE"
+        # A failed first install of the client folder leaves it empty.
+        rmdir -- "$CLIENT_DIR/completions" "$CLIENT_DIR" 2>/dev/null || true
     fi
     [[ -z "$PREBUILT_COPY" ]] || rm -rf -- "$PREBUILT_COPY"
     exit "$result"
@@ -546,15 +634,15 @@ if [[ -n "$PREBUILT_APP" ]]; then
     /usr/bin/ditto "$PREBUILT_APP" "$STAGED_APP"
     STAGED_RESOURCES="$STAGED_APP/Contents/Resources"
     for item in remctl-bridge remctl-private remctl-permissions remctl-list-artwork remctl-list-symbols.json; do
-        cp "$STAGED_RESOURCES/Client/$item" "$BIN_STAGE/$item"
+        cp "$STAGED_RESOURCES/Client/$item" "$CLIENT_STAGE/$item"
     done
 else
 echo -e "${BLUE}→${RESET} Compiling native helpers..."
-swiftc -target "$MACOS_TARGET" -O -framework EventKit -framework Contacts -framework Foundation -o "$BIN_STAGE/remctl-bridge" "$SCRIPT_DIR/remctl-bridge.swift"
-swiftc -target "$MACOS_TARGET" -O -framework AppKit -framework Foundation -o "$BIN_STAGE/remctl-permissions" "$SCRIPT_DIR/remctl-permissions.swift"
+swiftc -target "$MACOS_TARGET" -O -framework EventKit -framework Contacts -framework Foundation -o "$CLIENT_STAGE/remctl-bridge" "$SCRIPT_DIR/remctl-bridge.swift"
+swiftc -target "$MACOS_TARGET" -O -framework AppKit -framework Foundation -o "$CLIENT_STAGE/remctl-permissions" "$SCRIPT_DIR/remctl-permissions.swift"
 clang -fobjc-arc -O -F/System/Library/PrivateFrameworks -framework Foundation -framework AppKit -framework ReminderKit \
-    -o "$BIN_STAGE/remctl-private" "$SCRIPT_DIR/remctl-private.m"
-chmod 755 "$BIN_STAGE/remctl-bridge" "$BIN_STAGE/remctl-permissions" "$BIN_STAGE/remctl-private"
+    -o "$CLIENT_STAGE/remctl-private" "$SCRIPT_DIR/remctl-private.m"
+chmod 755 "$CLIENT_STAGE/remctl-bridge" "$CLIENT_STAGE/remctl-permissions" "$CLIENT_STAGE/remctl-private"
 
 echo -e "${BLUE}→${RESET} Building sealed Python archive..."
 ARCHIVE="$BUILD_STAGE/remctl-capability.pyz"
@@ -572,10 +660,10 @@ cp "$SCRIPT_DIR/assets/remctl.icns" "$STAGED_RESOURCES/remctl.icns"
 mkdir -p "$STAGED_RESOURCES/.agents"
 cp -R "$SCRIPT_DIR/.agents/plugins" "$STAGED_RESOURCES/.agents/plugins"
 cp -R "$SCRIPT_DIR/plugins" "$STAGED_RESOURCES/plugins"
-swiftc "$SCRIPT_DIR/scripts/render_list_badges.swift" -o "$BIN_STAGE/remctl-list-artwork"
-"$BIN_STAGE/remctl-list-artwork" "$SCRIPT_DIR/remctl" "$BIN_STAGE/remctl-list-symbols.json"
-cp "$BIN_STAGE/remctl-bridge" "$STAGED_RESOURCES/CapabilityRuntime/bin/remctl-bridge"
-cp "$BIN_STAGE/remctl-private" "$STAGED_RESOURCES/CapabilityRuntime/bin/remctl-private"
+swiftc "$SCRIPT_DIR/scripts/render_list_badges.swift" -o "$CLIENT_STAGE/remctl-list-artwork"
+"$CLIENT_STAGE/remctl-list-artwork" "$SCRIPT_DIR/remctl" "$CLIENT_STAGE/remctl-list-symbols.json"
+cp "$CLIENT_STAGE/remctl-bridge" "$STAGED_RESOURCES/CapabilityRuntime/bin/remctl-bridge"
+cp "$CLIENT_STAGE/remctl-private" "$STAGED_RESOURCES/CapabilityRuntime/bin/remctl-private"
 printf '%s\n' "$CAPABILITY_PYTHON" > "$STAGED_RESOURCES/remctl-capability-python-path"
 printf '%s\n' "$SOCKET_PATH" > "$STAGED_RESOURCES/remctl-capability-host-socket-path"
 printf '%s\n' "$AGENT_PATH" > "$STAGED_RESOURCES/remctl-capability-host-launch-agent-path"
@@ -610,19 +698,19 @@ for item in remctl remctl_runtime.py remctl_images.py remctl_serialization.py re
 do
     source_root="$SCRIPT_DIR"
     [[ -z "$PREBUILT_APP" ]] || source_root="$STAGED_RESOURCES/Client"
-    cp "$source_root/$item" "$BIN_STAGE/$item"
+    cp "$source_root/$item" "$CLIENT_STAGE/$item"
 done
-chmod 755 "$BIN_STAGE/remctl"; chmod 644 "$BIN_STAGE"/*.py "$BIN_STAGE/remctl_mcp_widget.html"
+chmod 755 "$CLIENT_STAGE/remctl"; chmod 644 "$CLIENT_STAGE"/*.py "$CLIENT_STAGE/remctl_mcp_widget.html"
 ASSET_SOURCE="$SCRIPT_DIR/assets"
 [[ -z "$PREBUILT_APP" ]] || ASSET_SOURCE="$STAGED_RESOURCES/Client"
 for icon in remctl-mcp-icon.png remctl-mcp-icon-512.png; do
-    if [[ -f "$ASSET_SOURCE/$icon" ]]; then cp "$ASSET_SOURCE/$icon" "$BIN_STAGE/$icon"; chmod 644 "$BIN_STAGE/$icon"; fi
+    if [[ -f "$ASSET_SOURCE/$icon" ]]; then cp "$ASSET_SOURCE/$icon" "$CLIENT_STAGE/$icon"; chmod 644 "$CLIENT_STAGE/$icon"; fi
 done
 if [[ -f "$ASSET_SOURCE/remctl-permissions-icon.png" ]]; then
-    cp "$ASSET_SOURCE/remctl-permissions-icon.png" "$BIN_STAGE/remctl-permissions-icon.png"; chmod 644 "$BIN_STAGE/remctl-permissions-icon.png"
+    cp "$ASSET_SOURCE/remctl-permissions-icon.png" "$CLIENT_STAGE/remctl-permissions-icon.png"; chmod 644 "$CLIENT_STAGE/remctl-permissions-icon.png"
 fi
-printf '%s\n' "$APP_PATH" > "$BIN_STAGE/.remctl-capability-host-app"
-chmod 600 "$BIN_STAGE/.remctl-capability-host-app"
+printf '%s\n' "$APP_PATH" > "$CLIENT_STAGE/.remctl-capability-host-app"
+chmod 600 "$CLIENT_STAGE/.remctl-capability-host-app"
 if [[ "$SIGNING_IDENTITY" != "-" ]]; then
     CERTIFICATE_PREFIX="$BUILD_STAGE/remctl-signing-certificate"
     codesign -d --extract-certificates="$CERTIFICATE_PREFIX" "$STAGED_APP" >/dev/null 2>&1 || \
@@ -632,20 +720,25 @@ if [[ "$SIGNING_IDENTITY" != "-" ]]; then
     LEAF_CERTIFICATE_SHA1="$(/usr/bin/shasum -a 1 "${CERTIFICATE_PREFIX}0" | awk '{print toupper($1)}')"
     [[ "$LEAF_CERTIFICATE_SHA1" =~ ^[0-9A-F]{40}$ ]] || fail "Could not identify the staged host signing certificate."
     echo -e "${DIM}Signing certificate SHA-1: $LEAF_CERTIFICATE_SHA1${RESET}"
-    printf '%s\n' "$LEAF_CERTIFICATE_SHA1" > "$BIN_STAGE/.remctl-capability-host-signing-identity"
-    chmod 600 "$BIN_STAGE/.remctl-capability-host-signing-identity"
+    printf '%s\n' "$LEAF_CERTIFICATE_SHA1" > "$CLIENT_STAGE/.remctl-capability-host-signing-identity"
+    chmod 600 "$CLIENT_STAGE/.remctl-capability-host-signing-identity"
 fi
-mkdir -p "$BIN_STAGE/completions"
+mkdir -p "$CLIENT_STAGE/completions"
 for alias_name in remctl rctl reminders; do
-    PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_STAGE/remctl" completion zsh > "$BIN_STAGE/completions/_$alias_name"; chmod 644 "$BIN_STAGE/completions/_$alias_name"
+    PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$CLIENT_STAGE/remctl" completion zsh > "$CLIENT_STAGE/completions/_$alias_name"; chmod 644 "$CLIENT_STAGE/completions/_$alias_name"
 done
+# The commands: remctl points into the private folder, and the aliases point at remctl.
+ln -s "$CLIENT_DIR/remctl" "$BIN_STAGE/remctl"
 ln -s remctl "$BIN_STAGE/rctl"; ln -s remctl "$BIN_STAGE/reminders"
 
 # Record exact ownership of every public artifact. A filename by itself is never
-# evidence that RemCTL owns the object currently at that path.
-"$CAPABILITY_PYTHON" -B -I -S - "$BIN_STAGE" "$BIN_STAGE/.remctl-install-manifest.json" <<'PY'
+# evidence that RemCTL owns the object currently at that path. Version 2 adds
+# the commands folder and its three links; version 1 lived in that folder.
+"$CAPABILITY_PYTHON" -B -I -S - "$CLIENT_STAGE" "$CLIENT_STAGE/.remctl-install-manifest.json" "$BIN_STAGE" "$BIN_DIR" <<'PY'
 import hashlib, json, os, stat, sys
-root, output = sys.argv[1:]
+root, output, bin_stage, bin_dir = sys.argv[1:]
+bin_entries = {name: {"type":"symlink", "target":os.readlink(os.path.join(bin_stage, name))}
+               for name in ("remctl","rctl","reminders")}
 entries = {}
 for directory, names, files in os.walk(root):
     names.sort(); files.sort()
@@ -661,7 +754,7 @@ for directory, names, files in os.walk(root):
                 digest = hashlib.sha256(handle.read()).hexdigest()
             entries[relative] = {"type":"file", "sha256":digest}
         else: raise SystemExit(f"unsupported staged artifact: {relative}")
-payload={"version":1,"entries":entries}
+payload={"version":2,"entries":entries,"binDir":bin_dir,"bin":bin_entries}
 with open(output,"x",encoding="utf-8") as handle:
     json.dump(payload,handle,sort_keys=True,separators=(",",":")); handle.write("\n")
 os.chmod(output,0o600)
@@ -711,9 +804,10 @@ installed_app_owned() {
 }
 
 installed_bin_owned() {
-    "$CAPABILITY_PYTHON" -B -I -S - "$BIN_DIR" "$OWNERSHIP_MANIFEST" "$ADOPT_EXISTING" "${1:-0}" <<'PY'
+    "$CAPABILITY_PYTHON" -B -I -S - "$BIN_DIR" "$LEGACY_MANIFEST" "$ADOPT_EXISTING" "${1:-0}" "$CLIENT_DIR" "$OWNERSHIP_MANIFEST" <<'PY'
 import hashlib, json, os, stat, sys
-root, manifest, adopt, app_contract = sys.argv[1:]
+root, manifest, adopt, app_contract, client, client_manifest = sys.argv[1:]
+# Everything a pre-2.7.3 install kept in the commands folder (root).
 managed={
  "remctl","remctl_runtime.py","remctl_images.py","remctl_serialization.py","remctl_smart_lists.py",
  "remctl_broker.py","remctl_capability_policy.py","remctl_capabilities.py","remctl_mcp.py","remctl_events.py","remctl_workspace.py","remctl_plugin.py","remctl_workspace.html",
@@ -721,7 +815,11 @@ managed={
  "remctl-private","remctl-permissions","remctl-permissions-icon.png",
  ".remctl-capability-host-app",".remctl-capability-host-signing-identity",
  "completions/_remctl","completions/_rctl","completions/_reminders","rctl","reminders"}
-def existing(): return {name for name in managed if os.path.lexists(os.path.join(root,name))}
+commands={"remctl","rctl","reminders"}
+# Since 2.7.3 the commands folder holds only the three links; the rest is in the client folder.
+client_managed=(managed-commands)|{"remctl"}
+standard_links={"remctl":{"type":"symlink","target":os.path.join(client,"remctl")},
+ "rctl":{"type":"symlink","target":"remctl"},"reminders":{"type":"symlink","target":"remctl"}}
 def matches(path, item):
     try: metadata=os.lstat(path)
     except OSError: return False
@@ -730,71 +828,117 @@ def matches(path, item):
     if item.get("type") != "file" or not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode): return False
     with open(path,"rb") as handle: digest=hashlib.sha256(handle.read()).hexdigest()
     return digest == item.get("sha256")
-if os.path.lexists(manifest):
-    # A listed file that is gone is fine: the new generation recreates it. Files
-    # that changed, or that the manifest doesn't list, go to stdout so the caller
-    # can offer to move them to the Trash (5). An unreadable manifest takes every
-    # managed file with it, so the result is a clean install.
-    current=existing()
+def read_manifest(path, version):
+    metadata=os.lstat(path)
+    if (not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode)
+        or metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o600): raise ValueError
+    value=json.load(open(path,encoding="utf-8")); entries=value["entries"]
+    if value.get("version") != version or not isinstance(entries,dict): raise ValueError
+    if not all(isinstance(item,dict) for item in entries.values()): raise ValueError
+    return value
+def report(status, paths):
+    # Paths go to stdout so the caller can offer to move them to the Trash (5).
+    if status == 5: print("Ownership mismatch: " + ", ".join(paths), file=sys.stderr)
+    print("\n".join(paths))
+    raise SystemExit(status)
+
+def legacy_status(names):
+    """The pre-2.7.3 check of the commands folder, for the managed names in `names`."""
+    def existing(): return {name for name in names if os.path.lexists(os.path.join(root,name))}
+    if os.path.lexists(manifest):
+        # A listed file that is gone is fine: the new generation replaces it. Files
+        # that changed, or that the manifest doesn't list, are reported (5). An
+        # unreadable manifest takes every managed file with it, so the result is a clean install.
+        current=existing()
+        try:
+            entries=read_manifest(manifest,1)["entries"]
+            if set(entries) - managed: raise ValueError
+            problems=sorted(name for name in current if name not in entries or not matches(os.path.join(root,name),entries[name]))
+        except (OSError,ValueError,KeyError,TypeError,json.JSONDecodeError):
+            problems=sorted(current) + [".remctl-install-manifest.json"]
+        return (5 if problems else 0), [os.path.join(root,name) for name in problems]
+    present=existing()
+    if not present: return 0, []
+    # One-time migration for the exact public files shipped by 1.7.1. Native
+    # helpers vary by compiler, so the exact legacy script/completion set is the
+    # root proof; any new-generation-only path still fails closed.
+    legacy={
+     "remctl":"82f71a03c10922e7f68601bc6d9e8300d394495330abe2e933d137b5405090dd",
+     "remctl_runtime.py":"051cdf8c72134f185f922de6489c3590d7efadfdfcc0158151c8b0508c2eee40",
+     "remctl_images.py":"c25523c5e8dca106bd122103b497b653527fa6a2a8e2bc49c57a5549f5782359",
+     "remctl_serialization.py":"4a23f4e8b1f5996de9a25788bce41baaf07e0efbb390a05d9ac6be04c8f6d6d9",
+     "remctl_smart_lists.py":"81a500c42712e1519c5af15244ec9b55483617aef3ca6a931c800d70fc2e29ee",
+     "completions/_remctl":"09539986de7736caeac55741d13281426c79639c8df02b552fc48207aa585c37",
+     "completions/_rctl":"2d3bcbc3fcabb3779585b1ac78ccce1d25449b72b24768d095f509487f3f382f",
+     "completions/_reminders":"7592287a7643fa9f4ceeedab23193d0216a76498d7f95f91cf40484a7f607ebd"}
+    allowed=set(legacy)|{"remctl-bridge","remctl-private","remctl-permissions","remctl-permissions-icon.png","rctl","reminders","remctl_mcp.py","remctl_events.py","remctl_workspace.py","remctl_plugin.py","remctl_workspace.html","remctl_mcp_widget.html","remctl-mcp-icon.png","remctl-mcp-icon-512.png","remctl-list-symbols.json","remctl-list-artwork"}
+    valid=present <= allowed and set(legacy) <= present
+    for name,digest in legacy.items():
+        path=os.path.join(root,name)
+        valid &= matches(path,{"type":"file","sha256":digest}) or (
+            # Preserve the identical alias files accepted by earlier 2.x installers.
+            name in ("completions/_rctl","completions/_reminders")
+            and matches(path,{"type":"file","sha256":legacy["completions/_remctl"]}))
+    for name in ("rctl","reminders"): valid &= matches(os.path.join(root,name),{"type":"symlink","target":"remctl"})
+    generated=present & {"remctl-bridge","remctl-private","remctl-permissions","remctl-permissions-icon.png"}
+    for name in generated - {"remctl-permissions-icon.png"}:
+        path=os.path.join(root,name); metadata=os.lstat(path)
+        valid &= stat.S_ISREG(metadata.st_mode) and not stat.S_ISLNK(metadata.st_mode) and os.access(path,os.X_OK)
+        with open(path,"rb") as handle: valid &= handle.read(4) in (b"\xcf\xfa\xed\xfe",b"\xfe\xed\xfa\xcf")
+    paths=[os.path.join(root,name) for name in sorted(present)]
+    if app_contract == "1":
+        if adopt == "1":
+            # Explicit adoption is a human-reviewed escape hatch for prerelease host
+            # generations. It validates object types here; the app contract is checked
+            # independently before this function is called.
+            valid=all(stat.S_ISREG(os.lstat(os.path.join(root,n)).st_mode) for n in present-{"rctl","reminders"})
+            valid &= all(matches(os.path.join(root,n),{"type":"symlink","target":"remctl"}) for n in present&{"rctl","reminders"})
+        elif generated: valid=False
+        if not valid: print("Unmanifested managed paths: " + ", ".join(sorted(present)), file=sys.stderr)
+        return (0 if valid else 1), []
+    # No host app and no manifest: a 1.x install. Compiled helpers can't be matched
+    # by hash, so the caller asks before adopting an exact 1.7.1 (3) and before
+    # moving any other old files aside (4).
+    if valid and (adopt == "1" or not generated): return 0, []
+    return (3 if valid else 4), paths
+
+if os.path.lexists(client_manifest):
+    client_present=sorted(name for name in client_managed if os.path.lexists(os.path.join(client,name)))
     try:
-        metadata=os.lstat(manifest)
-        if (not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode)
-            or metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o600): raise ValueError
-        value=json.load(open(manifest,encoding="utf-8")); entries=value["entries"]
-        if value.get("version") != 1 or not isinstance(entries,dict) or set(entries) - managed: raise ValueError
-        if not all(isinstance(item,dict) for item in entries.values()): raise ValueError
-        problems=sorted(name for name in current if name not in entries or not matches(os.path.join(root,name),entries[name]))
+        value=read_manifest(client_manifest,2); entries=value["entries"]; links=value["bin"]
+        if set(entries) - client_managed or not isinstance(links,dict) or set(links) != commands: raise ValueError
+        if not all(isinstance(item,dict) for item in links.values()): raise ValueError
+        problems=[os.path.join(client,name) for name in client_present
+                  if name not in entries or not matches(os.path.join(client,name),entries[name])]
+        expected=links if value.get("binDir") == root else standard_links
     except (OSError,ValueError,KeyError,TypeError,json.JSONDecodeError):
-        problems=sorted(current) + [".remctl-install-manifest.json"]
-    if problems:
-        print("Ownership mismatch: " + ", ".join(problems), file=sys.stderr)
-        print("\n".join(problems))
-        raise SystemExit(5)
+        problems=[os.path.join(client,name) for name in client_present] + [client_manifest]
+        expected=standard_links
+    problems+=[os.path.join(root,name) for name in sorted(commands)
+               if os.path.lexists(os.path.join(root,name)) and not matches(os.path.join(root,name),expected[name])]
+    # Old files left in the commands folder must still match their own manifest.
+    status, paths = legacy_status(managed-commands)
+    if status != 0: problems += paths or [os.path.join(root,name) for name in sorted(managed-commands) if os.path.lexists(os.path.join(root,name))]
+    if problems: report(5, problems)
     raise SystemExit(0)
-present=existing()
-if not present: raise SystemExit(0)
-# One-time migration for the exact public files shipped by 1.7.1. Native
-# helpers vary by compiler, so the exact legacy script/completion set is the
-# root proof; any new-generation-only path still fails closed.
-legacy={
- "remctl":"82f71a03c10922e7f68601bc6d9e8300d394495330abe2e933d137b5405090dd",
- "remctl_runtime.py":"051cdf8c72134f185f922de6489c3590d7efadfdfcc0158151c8b0508c2eee40",
- "remctl_images.py":"c25523c5e8dca106bd122103b497b653527fa6a2a8e2bc49c57a5549f5782359",
- "remctl_serialization.py":"4a23f4e8b1f5996de9a25788bce41baaf07e0efbb390a05d9ac6be04c8f6d6d9",
- "remctl_smart_lists.py":"81a500c42712e1519c5af15244ec9b55483617aef3ca6a931c800d70fc2e29ee",
- "completions/_remctl":"09539986de7736caeac55741d13281426c79639c8df02b552fc48207aa585c37",
- "completions/_rctl":"2d3bcbc3fcabb3779585b1ac78ccce1d25449b72b24768d095f509487f3f382f",
- "completions/_reminders":"7592287a7643fa9f4ceeedab23193d0216a76498d7f95f91cf40484a7f607ebd"}
-allowed=set(legacy)|{"remctl-bridge","remctl-private","remctl-permissions","remctl-permissions-icon.png","rctl","reminders","remctl_mcp.py","remctl_events.py","remctl_workspace.py","remctl_plugin.py","remctl_workspace.html","remctl_mcp_widget.html","remctl-mcp-icon.png","remctl-mcp-icon-512.png","remctl-list-symbols.json","remctl-list-artwork"}
-valid=present <= allowed and set(legacy) <= present
-for name,digest in legacy.items():
-    path=os.path.join(root,name)
-    valid &= matches(path,{"type":"file","sha256":digest}) or (
-        # Preserve the identical alias files accepted by earlier 2.x installers.
-        name in ("completions/_rctl","completions/_reminders")
-        and matches(path,{"type":"file","sha256":legacy["completions/_remctl"]}))
-for name in ("rctl","reminders"): valid &= matches(os.path.join(root,name),{"type":"symlink","target":"remctl"})
-generated=present & {"remctl-bridge","remctl-private","remctl-permissions","remctl-permissions-icon.png"}
-for name in generated - {"remctl-permissions-icon.png"}:
-    path=os.path.join(root,name); metadata=os.lstat(path)
-    valid &= stat.S_ISREG(metadata.st_mode) and not stat.S_ISLNK(metadata.st_mode) and os.access(path,os.X_OK)
-    with open(path,"rb") as handle: valid &= handle.read(4) in (b"\xcf\xfa\xed\xfe",b"\xfe\xed\xfa\xcf")
-if app_contract == "1":
-    if adopt == "1":
-        # Explicit adoption is a human-reviewed escape hatch for prerelease host
-        # generations. It validates object types here; the app contract is checked
-        # independently before this function is called.
-        valid=all(stat.S_ISREG(os.lstat(os.path.join(root,n)).st_mode) for n in present-{"rctl","reminders"})
-        valid &= all(matches(os.path.join(root,n),{"type":"symlink","target":"remctl"}) for n in present&{"rctl","reminders"})
-    elif generated: valid=False
-    if not valid: print("Unmanifested managed paths: " + ", ".join(sorted(present)), file=sys.stderr)
-    raise SystemExit(0 if valid else 1)
-# No host app and no manifest: a 1.x install. Compiled helpers can't be matched
-# by hash, so the caller asks before adopting an exact 1.7.1 (3) and before
-# moving any other old files aside (4). Names go to stdout for that step.
-if valid and (adopt == "1" or not generated): raise SystemExit(0)
-print("\n".join(sorted(present)))
-raise SystemExit(3 if valid else 4)
+# No client folder yet: a pre-2.7.3 install, or none. Client files without a
+# manifest can't be verified, so they are reported with the rest.
+stray=[os.path.join(client,name) for name in sorted(client_managed) if os.path.lexists(os.path.join(client,name))]
+command=os.path.join(root,"remctl")
+if not os.path.lexists(command) or matches(command, standard_links["remctl"]):
+    # 2.7.3 links whose install record is gone, for example after the person
+    # trashed an unreadable one, or no remctl at all. Links into this client
+    # folder are replaced with the same links, so only foreign aliases count.
+    status, paths = legacy_status(managed-commands)
+    stray += [os.path.join(root,name) for name in ("rctl","reminders")
+              if os.path.lexists(os.path.join(root,name)) and not matches(os.path.join(root,name),standard_links[name])]
+else:
+    status, paths = legacy_status(managed)
+# A failure the Trash can't fix stops before anything is moved.
+if status == 1: raise SystemExit(1)
+if stray: report(5, paths + stray)
+if status in (3,4,5): report(status, paths)
+raise SystemExit(status)
 PY
 }
 
@@ -804,7 +948,7 @@ PY
 resolve_legacy_install() {
     local status="$1" paths="$2" answer listed new_version
     listed="$(printf '%s\n' "$paths" | paste -sd ',' - | sed 's/,/, /g')"
-    new_version="$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$BIN_STAGE/remctl" | head -1)"
+    new_version="$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$CLIENT_STAGE/remctl" | head -1)"
     if [[ "$status" == "3" ]]; then
         echo -e "${YELLOW}RemCTL 1.7.1 is installed in $BIN_DIR.${RESET} This replaces it with RemCTL ${new_version:-2}. Your settings stay."
         [[ "$DRY_RUN" != "1" ]] || { echo "Dry run: it would be upgraded in place."; return 0; }
@@ -815,26 +959,25 @@ resolve_legacy_install() {
         return 0
     fi
     if [[ "$status" == "5" ]]; then
-        echo -e "${YELLOW}These RemCTL files in $BIN_DIR changed since RemCTL installed them:${RESET}"
+        echo -e "${YELLOW}These RemCTL files changed since RemCTL installed them:${RESET}"
     else
         echo -e "${YELLOW}An older RemCTL is installed in $BIN_DIR, and the installer can't verify its files:${RESET}"
     fi
     echo "  $listed"
     [[ "$DRY_RUN" != "1" ]] || { echo "Dry run: they would be moved to the Trash."; return 0; }
-    [[ -t 0 && -t 1 ]] || fail "Nothing was changed. Run the installer in Terminal to move these files to the Trash, or move them out of $BIN_DIR yourself."
+    [[ -t 0 && -t 1 ]] || fail "Nothing was changed. Run the installer in Terminal to move these files to the Trash, or move them out of their folders yourself."
     read -r -p "Move them to the Trash and install RemCTL ${new_version:-2}? Your settings stay. [y/N] " answer || answer=n
     [[ "$answer" =~ ^[Yy] ]] || fail "Nothing was changed."
-    local name target
-    while IFS= read -r name; do
-        [[ -n "$name" ]] || continue
-        target="$BIN_DIR/$name"
+    local target
+    while IFS= read -r target; do
+        [[ -n "$target" ]] || continue
         if [[ -x /usr/bin/trash ]]; then
             /usr/bin/trash "$target" || fail "Could not move $target to the Trash."
         else
-            mv "$target" "$HOME/.Trash/$(basename "$name").remctl-$(date +%Y%m%d%H%M%S)" || fail "Could not move $target to the Trash."
+            mv "$target" "$HOME/.Trash/$(basename "$target").remctl-$(date +%Y%m%d%H%M%S)" || fail "Could not move $target to the Trash."
         fi
     done <<< "$paths"
-    installed_bin_owned "$APP_CONTRACT" >/dev/null || fail "Some old RemCTL files are still in $BIN_DIR."
+    installed_bin_owned "$APP_CONTRACT" >/dev/null || fail "Some old RemCTL files are still there."
     echo "Moved the old files to the Trash."
 }
 
@@ -893,15 +1036,53 @@ if [[ "$AGENT_PATH" != "$LEGACY_AGENT_PATH" && -d "$APP_PATH" &&
     fi
 fi
 assert_no_backup "$APP_PATH"; assert_no_backup "$AGENT_PATH"; assert_no_backup "$OLD_AGENT_PATH"
-for item in remctl remctl_runtime.py remctl_images.py remctl_serialization.py remctl_smart_lists.py \
-    remctl_broker.py remctl_capability_policy.py remctl_capabilities.py remctl_mcp.py remctl_events.py remctl_workspace.py remctl_plugin.py remctl_mcp_widget.html remctl_workspace.html \
-    remctl-bridge remctl-private remctl-permissions .remctl-capability-host-app rctl reminders
-do assert_no_backup "$BIN_DIR/$item"; done
-for icon in remctl-mcp-icon.png remctl-mcp-icon-512.png remctl-list-symbols.json remctl-list-artwork; do if [[ -f "$BIN_STAGE/$icon" ]]; then assert_no_backup "$BIN_DIR/$icon"; fi; done
-assert_no_backup "$OWNERSHIP_MANIFEST"
-if [[ -f "$BIN_STAGE/remctl-permissions-icon.png" ]]; then assert_no_backup "$BIN_DIR/remctl-permissions-icon.png"; fi
-if [[ -f "$BIN_STAGE/.remctl-capability-host-signing-identity" ]]; then assert_no_backup "$IDENTITY_MARKER"; fi
-for alias_name in remctl rctl reminders; do assert_no_backup "$BIN_DIR/completions/_$alias_name"; done
+# Every path this generation publishes, replaces, or retires, as source and
+# destination. An empty source removes the destination; it stays in the
+# journal, so a failed install restores it.
+PAIRS="$BUILD_STAGE/publish-pairs"; : > "$PAIRS"
+add_pair() { printf '%s\0%s\0' "$1" "$2" >> "$PAIRS"; }
+add_pair "$STAGED_APP" "$APP_PATH"; add_pair "$STAGED_AGENT" "$AGENT_PATH"
+if [[ "$OLD_AGENT_PATH" != "$AGENT_PATH" ]]; then add_pair "" "$OLD_AGENT_PATH"; fi
+CLIENT_ITEMS=(
+    remctl remctl_runtime.py remctl_images.py remctl_serialization.py remctl_smart_lists.py
+    remctl_broker.py remctl_capability_policy.py remctl_capabilities.py remctl_mcp.py remctl_events.py remctl_workspace.py remctl_plugin.py remctl_mcp_widget.html remctl_workspace.html
+    remctl-bridge remctl-private remctl-permissions .remctl-capability-host-app
+    remctl-mcp-icon.png remctl-mcp-icon-512.png remctl-list-symbols.json remctl-list-artwork remctl-permissions-icon.png
+    .remctl-capability-host-signing-identity completions/_remctl completions/_rctl completions/_reminders
+)
+for item in "${CLIENT_ITEMS[@]}"; do
+    if [[ -e "$CLIENT_STAGE/$item" ]]; then add_pair "$CLIENT_STAGE/$item" "$CLIENT_DIR/$item"; fi
+done
+add_pair "$CLIENT_STAGE/.remctl-install-manifest.json" "$OWNERSHIP_MANIFEST"
+for name in remctl rctl reminders; do add_pair "$BIN_STAGE/$name" "$BIN_DIR/$name"; done
+# Retire a pre-2.7.3 layout: the ownership check above verified each of these
+# files, or the person chose to adopt them. remctl, rctl, and reminders are
+# replaced by the links above.
+for item in "${CLIENT_ITEMS[@]}"; do
+    [[ "$item" != "remctl" ]] || continue
+    if [[ -e "$BIN_DIR/$item" || -L "$BIN_DIR/$item" ]]; then add_pair "" "$BIN_DIR/$item"; fi
+done
+if [[ -e "$LEGACY_MANIFEST" || -L "$LEGACY_MANIFEST" ]]; then add_pair "" "$LEGACY_MANIFEST"; fi
+# Commands moved to a different folder: retire the old links, if they're RemCTL's.
+PREVIOUS_BIN_DIR="$(/usr/bin/plutil -extract binDir raw -o - "$OWNERSHIP_MANIFEST" 2>/dev/null || true)"
+# Compare the folders themselves, so another spelling of the same folder (a
+# trailing slash, a link, different case on a case-insensitive disk) isn't a move.
+if [[ "$PREVIOUS_BIN_DIR" == /* && "$PREVIOUS_BIN_DIR" -ef "$BIN_DIR" ]]; then
+    PREVIOUS_BIN_DIR=""
+fi
+if [[ "$PREVIOUS_BIN_DIR" == /* && -L "$PREVIOUS_BIN_DIR/remctl" &&
+      "$(readlink "$PREVIOUS_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]; then
+    add_pair "" "$PREVIOUS_BIN_DIR/remctl"
+    for name in rctl reminders; do
+        if [[ -L "$PREVIOUS_BIN_DIR/$name" && "$(readlink "$PREVIOUS_BIN_DIR/$name")" == "remctl" ]]; then add_pair "" "$PREVIOUS_BIN_DIR/$name"; fi
+    done
+fi
+# A stale backup is unresolved recovery state; find it before stopping anything.
+# That includes old commands-folder files an interrupted install already moved aside.
+while IFS= read -r -d '' source && IFS= read -r -d '' destination; do
+    assert_no_backup "$destination"
+done < "$PAIRS"
+for item in "${CLIENT_ITEMS[@]}" .remctl-install-manifest.json; do assert_no_backup "$BIN_DIR/$item"; done
 
 if [[ "$DRY_RUN" == "1" ]]; then
     echo -e "${GREEN}Dry run complete.${RESET} The app built and passed strict signature verification."
@@ -921,25 +1102,11 @@ if [[ "$CAPABILITY_SIMULATION" != "1" ]]; then
     # listening. The new broker code stops it only if it can identify it.
     # Its Python may differ from this install's, so pass the one the old host recorded.
     OLD_HOST_PYTHON="$(cat "$APP_PATH/Contents/Resources/remctl-capability-python-path" 2>/dev/null || true)"
-    "$CAPABILITY_PYTHON" -B -I -S -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import remctl_broker; remctl_broker.stop_orphaned_broker_at(Path(sys.argv[2]), sys.argv[3] or None)' "$BIN_STAGE" "$SOCKET_PATH" "$OLD_HOST_PYTHON" >/dev/null 2>&1 || true
+    "$CAPABILITY_PYTHON" -B -I -S -c 'import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import remctl_broker; remctl_broker.stop_orphaned_broker_at(Path(sys.argv[2]), sys.argv[3] or None)' "$CLIENT_STAGE" "$SOCKET_PATH" "$OLD_HOST_PYTHON" >/dev/null 2>&1 || true
     safe_remove_socket || fail "Refusing to remove a foreign or unsafe capability-host socket."
 fi
 
 echo -e "${BLUE}→${RESET} Publishing one transactional generation..."
-PAIRS="$BUILD_STAGE/publish-pairs"; : > "$PAIRS"
-add_pair() { printf '%s\0%s\0' "$1" "$2" >> "$PAIRS"; }
-add_pair "$STAGED_APP" "$APP_PATH"; add_pair "$STAGED_AGENT" "$AGENT_PATH"
-if [[ "$OLD_AGENT_PATH" != "$AGENT_PATH" ]]; then add_pair "" "$OLD_AGENT_PATH"; fi
-for item in remctl remctl_runtime.py remctl_images.py remctl_serialization.py remctl_smart_lists.py \
-    remctl_broker.py remctl_capability_policy.py remctl_capabilities.py remctl_mcp.py remctl_events.py remctl_workspace.py remctl_plugin.py remctl_mcp_widget.html remctl_workspace.html \
-    remctl-bridge remctl-private remctl-permissions .remctl-capability-host-app rctl reminders
-do add_pair "$BIN_STAGE/$item" "$BIN_DIR/$item"; done
-for icon in remctl-mcp-icon.png remctl-mcp-icon-512.png remctl-list-symbols.json remctl-list-artwork; do if [[ -f "$BIN_STAGE/$icon" ]]; then add_pair "$BIN_STAGE/$icon" "$BIN_DIR/$icon"; fi; done
-add_pair "$BIN_STAGE/.remctl-install-manifest.json" "$OWNERSHIP_MANIFEST"
-if [[ -f "$BIN_STAGE/remctl-permissions-icon.png" ]]; then add_pair "$BIN_STAGE/remctl-permissions-icon.png" "$BIN_DIR/remctl-permissions-icon.png"; fi
-if [[ -f "$BIN_STAGE/.remctl-capability-host-signing-identity" ]]; then add_pair "$BIN_STAGE/.remctl-capability-host-signing-identity" "$IDENTITY_MARKER"; fi
-for alias_name in remctl rctl reminders; do add_pair "$BIN_STAGE/completions/_$alias_name" "$BIN_DIR/completions/_$alias_name"; done
-
 TRANSACTION_ACTIVE=1
 "$CAPABILITY_PYTHON" -B -I -S - "$PAIRS" "$JOURNAL" "${REMCTL_TEST_PUBLISH_FAIL_AT:-0}" "$CAPABILITY_SIMULATION" <<'PY'
 import json, os, shutil, sys
@@ -951,6 +1118,18 @@ raw=open(pairs_path,"rb").read().split(b"\0")
 if raw and raw[-1] == b"": raw.pop()
 if len(raw)%2: raise SystemExit("invalid publish pair stream")
 pairs=[(os.fsdecode(raw[i]),os.fsdecode(raw[i+1])) for i in range(0,len(raw),2)]
+# Two pairs for one file would back it up twice and lose the original. Name
+# folders by device and inode, and names without case, so no other spelling
+# of a folder or name hides a duplicate.
+seen=set()
+for _,destination in pairs:
+    parent, name = os.path.dirname(destination), os.path.basename(destination).casefold()
+    try:
+        details=os.stat(parent); key=(details.st_dev, details.st_ino, name)
+    except FileNotFoundError:
+        key=(os.path.realpath(parent).casefold(), name)
+    if key in seen: raise SystemExit(f"two publish entries for one path: {destination}")
+    seen.add(key)
 entries=[]
 for source,destination in pairs:
     backup=destination+".remctl-transaction-backup"
@@ -989,11 +1168,16 @@ then
     echo -e "${YELLOW}The new generation is active, but old transaction backups could not be removed. Resolve the reported *.remctl-transaction-backup files before reinstalling.${RESET}" >&2
 fi
 SERVICE_QUIESCED=0
+# Python's caches and the empty folders a pre-2.7.3 install left in the commands folder.
+for module in remctl_runtime remctl_images remctl_serialization remctl_smart_lists remctl_broker remctl_capability_policy remctl_capabilities remctl_mcp remctl_events remctl_workspace remctl_plugin; do
+    rm -f -- "$BIN_DIR/__pycache__/${module}.cpython-"*.pyc 2>/dev/null || true
+done
+rmdir -- "$BIN_DIR/__pycache__" "$BIN_DIR/completions" 2>/dev/null || true
 
 # The HTTP process imports the client modules once. Reload an already-running
 # endpoint after publishing, or it will keep serving the previous runtime.
 if [[ "$CAPABILITY_SIMULATION" != "1" ]]; then
-    if ! "$CAPABILITY_PYTHON" -B -I -S - "$BIN_DIR" <<'PY'
+    if ! "$CAPABILITY_PYTHON" -B -I -S - "$CLIENT_DIR" <<'PY'
 import sys, time
 sys.path.insert(0, sys.argv[1])
 import remctl_mcp

@@ -77,7 +77,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source-root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--app", type=Path, default=Path.home() / "Applications/RemCTL Capability Host.app")
-    parser.add_argument("--client", type=Path, default=Path.home() / "bin")
+    # ~/bin/remctl links into RemCTL's private folder since 2.7.3; resolving it
+    # finds the client files for either layout.
+    parser.add_argument("--client", type=Path, default=(Path.home() / "bin" / "remctl").resolve().parent)
     parser.add_argument("--codex-cache", type=Path)
     parser.add_argument("--claude-cache", type=Path)
     args = parser.parse_args()

@@ -349,13 +349,16 @@ class PrebuiltInstallTests(unittest.TestCase):
         installed = self.install()
         self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
         client = self.root / "bin/remctl"
+        # bin holds only the commands; the rest is in the private client folder (#86).
+        self.assertEqual(sorted(path.name for path in (self.root / "bin").iterdir()), ["rctl", "remctl", "reminders"])
         version = subprocess.run([str(self.python), "-B", str(client), "--version"], capture_output=True, text=True)
         self.assertEqual(version.returncode, 0, version.stderr)
-        manifest = (self.root / "bin/.remctl-install-manifest.json").read_bytes()
+        manifest_path = self.root / "Library/Application Support/RemCTL/Client/.remctl-install-manifest.json"
+        manifest = manifest_path.read_bytes()
         self.env["REMCTL_TEST_PUBLISH_FAIL_AT"] = "3"
         failed = self.install()
         self.assertNotEqual(failed.returncode, 0)
-        self.assertEqual((self.root / "bin/.remctl-install-manifest.json").read_bytes(), manifest)
+        self.assertEqual(manifest_path.read_bytes(), manifest)
         self.assertEqual(list(self.root.rglob("*.remctl-transaction-backup")), [])
         del self.env["REMCTL_TEST_PUBLISH_FAIL_AT"]
         upgraded = self.install()
@@ -365,6 +368,7 @@ class PrebuiltInstallTests(unittest.TestCase):
         removed = subprocess.run([str(ROOT / "uninstall.sh"), "--keep-config"], env=self.env, capture_output=True, text=True, timeout=120)
         self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
         self.assertFalse(client.exists())
+        self.assertFalse(manifest_path.parent.exists())
         self.assertFalse((self.root / "Applications" / distribution.APP_NAME).exists())
 
     def test_default_rejects_local_signature_before_installing(self):
