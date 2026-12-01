@@ -424,6 +424,42 @@ class CapabilityPlannerTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, "invalid_local_capability_request")
         self.assertTrue(raised.exception.retry_safe)
 
+    def test_busy_refusals_are_retried_until_the_host_accepts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "host.sock"
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            listener.bind(str(path))
+            listener.listen()
+            served = []
+
+            def host():
+                # Refuse like the real host at its client limit: reply before reading.
+                for attempt in range(3):
+                    connection, _address = listener.accept()
+                    with connection:
+                        if attempt < 2:
+                            busy = remctl_broker._ServerError("Capability Host is busy", code="broker_busy")
+                            reply = remctl_broker._error_response(busy)
+                        else:
+                            remctl_broker._recv_request(connection)
+                            reply = {"status": "ok", "protocolVersion": remctl_broker.PROTOCOL_VERSION}
+                        remctl_broker._send_frame(connection, reply, limit=remctl_broker.MAX_RESPONSE_BYTES)
+                    served.append(attempt)
+
+            thread = threading.Thread(target=host, daemon=True)
+            thread.start()
+            with (
+                mock.patch.object(remctl_broker, "socket_path", return_value=path),
+                mock.patch.object(remctl_broker, "_socket_metadata", return_value={"exists": True, "secure": True}),
+                mock.patch.object(remctl_broker.time, "sleep") as sleep,
+            ):
+                response = remctl_broker.ping(timeout=5)
+            thread.join(5)
+            listener.close()
+        self.assertEqual(response["status"], "ok")
+        self.assertEqual(served, [0, 1, 2])
+        self.assertEqual(sleep.call_count, 2)
+
     def test_run_send_failure_after_send_attempt_is_indeterminate(self):
         class FakeConnection:
             def settimeout(self, _timeout):
@@ -434,6 +470,9 @@ class CapabilityPlannerTests(unittest.TestCase):
 
             def close(self):
                 pass
+
+            def recv(self, _size):
+                return b""  # A reset connection reads end-of-file.
 
         partial = []
 
@@ -563,6 +602,9 @@ class CapabilityPlannerTests(unittest.TestCase):
 
             def close(self):
                 pass
+
+            def recv(self, _size):
+                return b""  # A reset connection reads end-of-file.
 
         previous = {
             signal_number: signal.getsignal(signal_number)

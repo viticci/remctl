@@ -2,7 +2,13 @@
 
 ## 2.8.0 — unreleased
 
+### New
+
+- A native Raycast extension, in `raycast/`. It has commands for Today, Upcoming, Flagged, search, lists, adding and quick-adding reminders, a menu bar item, Recently Deleted, and templates, and covers every RemCTL write. Raycast AI gets 27 RemCTL tools that ask before every change, and `@` mentions for reminders and lists. Every command reads one shared RemCTL snapshot, so views open from cache and refresh in the background. See `raycast/README.md`.
+
 ### Fixes
+
+- Commands no longer fail with "Capability Host is busy" when many run at once. The Capability Host serves 16 clients at a time and refuses the next one before reading its request, so RemCTL now sends the request again after a short wait, up to four times within the command's timeout. That's safe for writes too, because nothing ran. A refused write could also report "connection ended after the request was sent", meaning its outcome was unknown, when the refusal arrived while the request was still being sent; RemCTL now reads the refusal in that case too. On the M5 Ultra, 24 of 40 commands started at once failed before this change.
 
 - Setting or clearing a time alarm no longer deletes a reminder's location alarm. `edit --alarm 15m` and `edit --alarm clear` replaced every alarm, location included, which the docs never said. They now change time alarms only, and a location alarm stays until a new location replaces it. MCP `update_reminder` with `alarm` had the same problem and is fixed too.
 - Private list writes accept `--color gray` and `--color teal`. `list-create --private` and `list-edit --private` with either name failed with "Couldn't communicate with a helper application", because Reminders refuses those two names from RemCTL's private helper. RemCTL now sends them as their hex values, as it already did for `cyan`, so the list gets the same color.

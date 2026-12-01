@@ -548,7 +548,61 @@ def _start_pended_host(metadata: dict[str, Any], *, timeout: float) -> dict[str,
         time.sleep(0.1)
 
 
+# Waits between attempts when the host is at its client limit (MAX_CLIENT_WORKERS).
+BUSY_RETRY_DELAYS = (0.1, 0.25, 0.5, 1.0)
+
+
+def _is_busy_refusal(response: dict[str, Any]) -> bool:
+    return (
+        response.get("status") == "error"
+        and response.get("code") == "broker_busy"
+        and response.get("dispatched") is False
+        and response.get("indeterminate") is False
+    )
+
+
+def _read_busy_refusal(connection: socket.socket) -> dict[str, Any] | None:
+    try:
+        response = _recv_response(connection, deadline=time.monotonic() + 1)
+    except (OSError, EOFError, _ServerError):
+        return None
+    return response if _is_busy_refusal(response) else None
+
+
 def _request(
+    payload: dict[str, Any],
+    *,
+    timeout: float,
+    descriptors: list[int] | None = None,
+    forwarded_signals: list[int] | None = None,
+) -> dict[str, Any]:
+    """Send one request, retrying while the host is busy.
+
+    The host refuses a connection over its client limit with `broker_busy`
+    before it reads the request, so nothing ran and sending it again is safe,
+    for writes too. All attempts share the caller's timeout.
+    """
+
+    deadline = time.monotonic() + timeout
+    for delay in (*BUSY_RETRY_DELAYS, None):
+        response = _request_once(
+            payload,
+            timeout=max(0.001, deadline - time.monotonic()),
+            descriptors=descriptors,
+            forwarded_signals=forwarded_signals,
+        )
+        if (
+            delay is None
+            or not _is_busy_refusal(response)
+            or forwarded_signals
+            or time.monotonic() + delay >= deadline
+        ):
+            return response
+        time.sleep(delay)
+    return response
+
+
+def _request_once(
     payload: dict[str, Any],
     *,
     timeout: float,
@@ -596,12 +650,20 @@ def _request(
         connection.connect(str(socket_path()))
         send_attempted = True
         transmitting_request = payload.get("operation") == "run"
-        _send_frame(
-            connection,
-            payload,
-            limit=MAX_REQUEST_BYTES,
-            descriptors=descriptors,
-        )
+        try:
+            _send_frame(
+                connection,
+                payload,
+                limit=MAX_REQUEST_BYTES,
+                descriptors=descriptors,
+            )
+        except OSError:
+            # A host at its client limit replies and closes without reading,
+            # which can break the send. Its refusal is still readable.
+            refusal = _read_busy_refusal(connection)
+            if refusal is not None:
+                return refusal
+            raise
         request_sent = True
         transmitting_request = False
         if forwarded_signals:
