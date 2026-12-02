@@ -5945,6 +5945,10 @@ class CliTests(unittest.TestCase):
         self.assertIn("flag", by_name["automation"]["fix"])
         self.assertEqual(by_name["capability_host"]["status"], "warn")
         self.assertEqual(by_name["effective_access"]["detail"], "route=capabilityHost; ready=yes")
+        # Waiting never clears it: the host can check only while Reminders is open (#90).
+        for name in ("automation", "capability_host"):
+            self.assertIn("open -g -a Reminders", by_name[name]["fix"])
+            self.assertNotIn("on its own", by_name[name]["fix"])
 
     def test_gather_doctor_checks_names_why_an_mcp_connection_is_stale(self):
         def doctor(clients, tailscale):

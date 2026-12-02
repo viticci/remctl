@@ -866,6 +866,80 @@ class RegistrationTests(unittest.TestCase):
             moved = {entry["client"]: entry for entry in remctl_mcp.registration_status(Path("/Users/y/bin/remctl"), claude_config=claude, codex_config=codex, desktop_config=desktop)}
             self.assertEqual({entry["staleReason"] for entry in moved.values()}, {"different_cli"})
 
+    def _portable_home(self, tmp):
+        """A home folder with RemCTL's client and the ~/bin/remctl link into it."""
+        root = Path(os.path.realpath(tmp))
+        client = root / "Library" / "Application Support" / "RemCTL" / "Client" / "remctl"
+        client.parent.mkdir(parents=True)
+        client.write_text("#!/bin/sh\n", encoding="utf-8")
+        client.chmod(0o755)
+        (root / "bin").mkdir()
+        (root / "bin" / "remctl").symlink_to(client)
+        return root, client
+
+    def test_project_configs_can_name_remctl_through_home(self):
+        # A project's .mcp.json or .codex/config.toml is shared, so people write
+        # portable forms. Doctor must count them as current, not as another RemCTL (#89).
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": os.path.realpath(tmp)}):
+            root, client = self._portable_home(tmp)
+            shell = {"command": "/bin/sh", "args": ["-c", 'exec "$HOME/bin/remctl" mcp']}
+
+            def status(server, client_name="claude-code"):
+                claude, codex = root / ".claude.json", root / "config.toml"
+                claude.write_text(json.dumps({"mcpServers": {"remctl": server}}) if client_name == "claude-code" else "{}", encoding="utf-8")
+                codex.write_text(f"[mcp_servers.remctl]\ncommand = {json.dumps(server['command'])}\nargs = {json.dumps(server['args'])}\n"
+                                 if client_name == "codex" else "", encoding="utf-8")
+                entries = {entry["client"]: entry for entry in remctl_mcp.registration_status(
+                    client, claude_config=claude, codex_config=codex, desktop_config=root / "none.json",
+                    claude_settings=root / "settings.json")}
+                return entries[client_name].get("current"), entries[client_name].get("staleReason")
+
+            generated = dict(zip(("command", "args"), remctl_mcp.project_server_command(root / "bin" / "remctl")))
+            for client_name in ("claude-code", "codex"):
+                self.assertEqual(status(shell, client_name), (True, None), client_name)
+                self.assertEqual(status(generated, client_name), (True, None), client_name)
+                self.assertEqual(status({"command": "/bin/sh", "args": ["-c", "exec ~/bin/remctl mcp"]}, client_name), (True, None))
+                # Neither sh nor the app expands these, so they start nothing.
+                for broken in ({"command": "/bin/sh", "args": ["-c", "exec '$HOME/bin/remctl' mcp"]},
+                               {"command": "/bin/sh", "args": ["-c", 'exec "~/bin/remctl" mcp']},
+                               {"command": "~/bin/remctl", "args": ["mcp"]}):
+                    self.assertEqual(status(broken, client_name), (False, "different_cli"), broken)
+            # Claude Code expands ${HOME} in its config itself; Codex does not.
+            for server in ({"command": "/bin/sh", "args": ["${HOME}/bin/remctl", "mcp"]},
+                           {"command": "${HOME}/bin/remctl", "args": ["mcp"]}):
+                self.assertEqual(status(server), (True, None), server)
+                self.assertEqual(status(server, "codex"), (False, "different_cli"), server)
+            self.assertEqual(status({"command": "/bin/sh", "args": ["-c", 'exec "$HOME/bin/other" mcp']}), (False, "different_cli"))
+            # Written on a Mac that keeps its commands in ~/.local/bin, the shared entry still runs ~/bin/remctl here.
+            other_layout = dict(zip(("command", "args"), remctl_mcp.project_server_command(root / ".local" / "bin" / "remctl")))
+            self.assertEqual(other_layout, generated)
+            self.assertEqual(status({"command": "/usr/bin/python3", "args": ["-c", 'exec "$HOME/bin/remctl" mcp']}), (False, "different_cli"))
+
+    def test_project_scope_writes_a_command_that_works_for_everyone(self):
+        # The project's .mcp.json must not name this user's home or RemCTL's Python build (#89).
+        calls = []
+
+        def runner(argv, **kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, "Added stdio MCP server remctl", "")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": os.path.realpath(tmp)}), \
+             mock.patch.object(remctl_mcp.shutil, "which", side_effect=lambda name: "/opt/claude" if name == "claude" else None):
+            root, client = self._portable_home(tmp)
+            portable = ["/bin/sh", "-c", 'PATH="$HOME/bin:$HOME/.local/bin:$PATH" exec remctl mcp']
+            remctl_mcp.install_claude_code(client, scope="project", public_cli=root / "bin" / "remctl", runner=runner)
+            self.assertEqual(calls[-1][calls[-1].index("--") + 1:], portable)
+            self.assertNotIn(str(root), " ".join(calls[-1]))
+            # User scope keeps the explicit interpreter GUI apps need.
+            remctl_mcp.install_claude_code(client, scope="local", public_cli=root / "bin" / "remctl", runner=runner)
+            self.assertEqual(calls[-1][calls[-1].index("--") + 1:], list((lambda c, a: [c, *a])(*remctl_mcp.server_command(client))))
+            snippets = remctl_mcp.config_snippets(client, public_cli=root / "bin" / "remctl")
+            self.assertEqual(json.loads(snippets["project-json"])["mcpServers"]["remctl"], {"command": portable[0], "args": portable[1:]})
+            self.assertIn(f"args = {json.dumps(portable[1:])}", snippets["project-toml"])
+            # A commands folder outside the two documented ones is added, so it still works for its owner.
+            self.assertEqual(remctl_mcp.project_server_command(Path("/opt/remctl/bin/remctl"))[1][1],
+                             'PATH="$HOME/bin:$HOME/.local/bin:/opt/remctl/bin:$PATH" exec remctl mcp')
+
     def test_registration_through_the_bin_link_stays_current_after_the_272_to_273_move(self):
         # 2.7.3 moved the CLI into a private folder and left ~/bin/remctl as a link
         # to it (#86). Apps registered with the link must not turn stale.

@@ -7291,6 +7291,24 @@ def host_permissions_unverified(status):
     ]
 
 
+# macOS answers an Automation check only while Reminders is open, and the host
+# keeps the answer once it has one. After a reboot or an upgrade nothing opens
+# Reminders, so waiting never clears the warning (#90).
+OPEN_REMINDERS_FIX = (
+    "Open Reminders once (`open -g -a Reminders`), then rerun `remctl doctor`: "
+    "macOS lets the host check Automation access only while Reminders is open."
+)
+
+
+def host_unverified_fix(status):
+    """The fix for a running host whose permissions are not verified yet."""
+
+    permissions = status.get("permissions") if isinstance(status, dict) else None
+    if isinstance(permissions, dict) and permissions.get("automation") == "targetNotRunning":
+        return OPEN_REMINDERS_FIX
+    return "Rerun `remctl doctor` in a moment; the host checks access on its own once it has started."
+
+
 def capability_host_status_settled(timeout=DOCTOR_PERMISSION_SETTLE_SECONDS):
     """Snapshot the host, letting a warming permission cache settle first.
 
@@ -14096,8 +14114,9 @@ def gather_doctor_checks(capability_host=None):
             {
                 "authorized": None,
                 "unverified": (
-                    "macOS cannot report Automation access until Reminders has run once. "
-                    "Only flag and unflag need it, and only when the private helper is unavailable; reads and writes are unaffected."
+                    (OPEN_REMINDERS_FIX + " " if automation_access == "targetNotRunning" else
+                     "The host has not checked Automation access yet. Rerun `remctl doctor` in a moment. ")
+                    + "Only flag and unflag need it, and only when the private helper is unavailable; reads and writes are unaffected."
                 ),
                 "blocked": "Run `remctl onboard` to request Automation access for the signed host.",
             }[automation_state],
@@ -14225,7 +14244,8 @@ def gather_doctor_checks(capability_host=None):
             local = [client["project"] for client in stale if client.get("scope") == "local"]
             steps = []
             if scoped:
-                steps.append(f"Update the remctl entry in {', '.join(scoped)}; `remctl mcp config` prints the current one.")
+                steps.append(f"Update the remctl entry in {', '.join(scoped)}; `remctl mcp config --format project-json` "
+                             "(or `project-toml` for Codex) prints one that works for everyone who opens the project.")
             if local:
                 steps.append(f"Run `remctl mcp install --client claude-code --scope local` in {', '.join(local)}.")
             if steps:
@@ -14243,7 +14263,7 @@ def gather_doctor_checks(capability_host=None):
                 "Run `remctl mcp install` (or `remctl onboard`) to connect AI apps for your whole account. "
                 "To connect one project only, run `remctl mcp install --client claude-code --scope project` "
                 "(or `--scope local`) in its folder; for Codex, paste the output of "
-                "`remctl mcp config --format toml` into its `.codex/config.toml`.",
+                "`remctl mcp config --format project-toml` into its `.codex/config.toml`.",
             )
         else:
             add("mcp_clients", "ok", "No supported AI app detected; `remctl mcp config` prints a generic snippet", None)
@@ -14299,7 +14319,7 @@ def gather_doctor_checks(capability_host=None):
                 "warn",
                 "Capability Host is running; it has not verified "
                 f"{' and '.join(unverified)} access yet.",
-                "Rerun `remctl doctor` in a moment; the host verifies access on its own.",
+                host_unverified_fix(host_status),
             )
         else:
             add(
@@ -14730,6 +14750,21 @@ def mcp_cli_path():
     return Path(__file__).resolve()
 
 
+def mcp_public_cli_path():
+    """The remctl people run, such as ~/bin/remctl, for a project's shared MCP config.
+
+    Every RemCTL install has one in its commands folder, unlike the private
+    client folder that holds the script.
+    """
+    candidate = public_command_dir() / "remctl"
+    try:
+        if candidate.resolve() == mcp_cli_path():
+            return candidate
+    except (OSError, RuntimeError):
+        pass
+    return mcp_cli_path()
+
+
 def mcp_asset_path(name):
     script_dir = Path(__file__).resolve().parent
     for candidate in (script_dir / name, script_dir / "assets" / name):
@@ -14798,13 +14833,13 @@ def mcp_install_client(client, cli_path, *, scope="user", port=None):
     import remctl_mcp
 
     if client == "claude-code":
-        return remctl_mcp.install_claude_code(cli_path, scope=scope)
+        return remctl_mcp.install_claude_code(cli_path, scope=scope, public_cli=mcp_public_cli_path())
     if client == "codex":
         return remctl_mcp.install_codex(cli_path)
     if client == "claude-desktop":
         return remctl_mcp.install_claude_desktop(cli_path)
     if client == "other":
-        return {"client": "other", "ok": True, "snippets": remctl_mcp.config_snippets(cli_path)}
+        return {"client": "other", "ok": True, "snippets": remctl_mcp.config_snippets(cli_path, public_cli=mcp_public_cli_path())}
     if client == "tailscale":
         return remctl_mcp.install_tailscale(cli_path, port=port)
     raise ValueError(f"unknown MCP client {client!r}")
@@ -15145,7 +15180,7 @@ def cmd_mcp(a):
         return
 
     if action == "config":
-        snippets = remctl_mcp.config_snippets(cli_path)
+        snippets = remctl_mcp.config_snippets(cli_path, public_cli=mcp_public_cli_path())
         fmt = getattr(a, "format_kind", "all")
         if fmt == "tailscale":
             config = remctl_mcp.load_http_config()
@@ -15199,8 +15234,11 @@ def cmd_mcp(a):
             print(snippets["toml"], end="")
             print(C.bold("YAML (Hermes Agent ~/.hermes/config.yaml)"))
             print(snippets["hermes"], end="")
+            print(C.bold("A project's shared .mcp.json or .codex/config.toml (works for everyone who opens the project)"))
+            print(snippets["project-json"])
+            print(snippets["project-toml"], end="")
             return
-        print(snippets[fmt], end="" if fmt in {"toml", "hermes"} else "\n")
+        print(snippets[fmt], end="" if fmt in {"toml", "project-toml", "hermes"} else "\n")
         return
 
     if action == "bundle":
@@ -16405,7 +16443,7 @@ def build_parser():
     js(s)
     s = msub.add_parser("status", help="Show which apps are connected"); js(s)
     s = msub.add_parser("config", help="Print connection snippets for any MCP client")
-    s.add_argument("--format", dest="format_kind", choices=["all", "command", "json", "toml", "claude-code", "codex", "hermes", "tailscale"], default="all", help="Snippet to print; hermes prints a ~/.hermes/config.yaml entry; tailscale prints the commands for other devices")
+    s.add_argument("--format", dest="format_kind", choices=["all", "command", "json", "toml", "project-json", "project-toml", "claude-code", "codex", "hermes", "tailscale"], default="all", help="Snippet to print; project-json and project-toml print entries for a project's shared .mcp.json or .codex/config.toml; hermes prints a ~/.hermes/config.yaml entry; tailscale prints the commands for other devices")
     js(s)
     s = msub.add_parser("token", help="Print or rotate the bearer token for tailnet access")
     s.add_argument("--rotate", action="store_true", help="Generate a new token and restart the endpoint")

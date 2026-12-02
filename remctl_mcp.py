@@ -33,6 +33,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import re
+import shlex
 import shutil
 import stat as stat_module
 import subprocess
@@ -2332,6 +2333,34 @@ def server_command(cli_path: Path) -> tuple[str, list[str]]:
     return stable_interpreter(), [str(cli_path), "mcp"]
 
 
+# The two commands folders install.sh documents: the default and REMCTL_BIN_DIR=~/.local/bin.
+PROJECT_COMMAND_DIRS = ("$HOME/bin", "$HOME/.local/bin")
+
+
+def project_server_command(cli_path: Path) -> tuple[str, list[str]]:
+    """The command for a project's shared config, .mcp.json or .codex/config.toml.
+
+    Other people open the same project, so it can't name this user's home folder,
+    commands folder, or RemCTL's Python build, which changes with updates (#89).
+    `sh` finds remctl in either documented commands folder, expanding $HOME
+    itself because Codex can't, and the installed remctl starts RemCTL's own
+    Python. Pass the command people run, such as ~/bin/remctl, not the private
+    client folder it links to: a folder outside the documented two is added too,
+    so the command still works for the person who writes it.
+    """
+
+    folders = list(PROJECT_COMMAND_DIRS)
+    try:
+        relative = cli_path.parent.relative_to(Path.home())
+        own = "$HOME" if str(relative) == "." else f"$HOME/{relative}"
+    except ValueError:
+        own = str(cli_path.parent)
+    # A folder goes inside double quotes and a PATH list: skip one that can't.
+    if own not in folders and re.fullmatch(r'[^"$`\\:]*', own.removeprefix("$HOME")):
+        folders.append(own)
+    return "/bin/sh", ["-c", f'PATH="{":".join(folders)}:$PATH" exec {shlex.quote(cli_path.name)} mcp']
+
+
 def _run(argv: list[str], *, timeout: float = 60.0, runner: Callable[..., Any] | None = None,
          env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     run = runner or subprocess.run
@@ -2435,7 +2464,8 @@ def _plugin_connection(client: str, plugin: str, duplicate: bool, remove: Callab
 
 
 def install_claude_code(cli_path: Path, *, scope: str = "user", runner: Callable[..., Any] | None = None,
-                        settings_path: Path | None = None, config_path: Path | None = None) -> dict[str, Any]:
+                        settings_path: Path | None = None, config_path: Path | None = None,
+                        public_cli: Path | None = None) -> dict[str, Any]:
     if scope not in {"user", "local", "project"}:
         raise ValueError("scope must be user, local, or project")
     # Only the user scope defers to the plugin. A project's .mcp.json is shared
@@ -2451,7 +2481,7 @@ def install_claude_code(cli_path: Path, *, scope: str = "user", runner: Callable
     claude = shutil.which("claude")
     if not claude:
         return {"client": "claude-code", "ok": False, "error": "The claude CLI is not on PATH. Install Claude Code first."}
-    command, args = server_command(cli_path)
+    command, args = project_server_command(public_cli or cli_path) if scope == "project" else server_command(cli_path)
     add = [claude, "mcp", "add", "--scope", scope, "--transport", "stdio", SERVER_NAME, "--", command, *args]
     result = _run(add, runner=runner)
     if result.returncode != 0 and "already exists" in (result.stdout + result.stderr):
@@ -2651,6 +2681,75 @@ def _project_server(projects: Any, relative: str, read_entry: Callable[[str], di
     return None
 
 
+SHELLS = frozenset({"sh", "bash", "zsh", "dash"})
+_SHELL_VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+
+
+def _expand_like_sh(text: str, variables: dict[str, str]) -> str:
+    """Expand the given $NAME and ${NAME} variables, and ~ at the start of a word, as sh would.
+
+    Nothing expands inside single quotes, and ~ only outside any quotes, so a
+    command that would run a literal '$HOME/bin/remctl' doesn't read as RemCTL.
+    """
+
+    out, quote, i = [], None, 0
+    while i < len(text):
+        char = text[i]
+        if char == "\\" and quote != "'" and i + 1 < len(text):
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        if char in "'\"" and quote in (None, char):
+            quote = None if quote else char
+        elif char == "$" and quote != "'" and (match := _SHELL_VARIABLE.match(text, i)) \
+                and (match.group(1) or match.group(2)) in variables:
+            out.append(variables[match.group(1) or match.group(2)])
+            i = match.end()
+            continue
+        elif char == "~" and quote is None and (i == 0 or text[i - 1].isspace()) and text[i + 1:i + 2] in ("/", ""):
+            out.append(variables["HOME"])
+            i += 1
+            continue
+        out.append(char)
+        i += 1
+    return "".join(out)
+
+
+def _launched_args(server: dict[str, Any], *, expands_braces: bool) -> tuple[str | None, list[str]]:
+    """The interpreter a registered server starts, and the RemCTL script and arguments it runs.
+
+    Shared project configs avoid user-specific paths (#89). A shell command such
+    as `sh -c 'PATH="$HOME/bin:$PATH" exec remctl mcp'` or `sh -c 'exec
+    "$HOME/bin/remctl" mcp'` is read the way sh would run it, and Claude Code
+    expands ${HOME} in its own config files. The script can also be the
+    command itself, since the installed remctl starts its own Python; the
+    interpreter is then None.
+    """
+
+    command, args = server.get("command"), server.get("args", [])
+    argv = [command, *args] if isinstance(args, list) else [command]
+    if not all(isinstance(item, str) for item in argv):
+        return None, []
+    home = str(Path.home())
+    if expands_braces:
+        argv = [item.replace("${HOME}", home) for item in argv]
+    if len(argv) == 3 and argv[1] == "-c" and os.path.basename(argv[0]) in SHELLS:
+        path = os.environ.get("PATH", "")
+        try:
+            words = shlex.split(_expand_like_sh(argv[2], {"HOME": home, "PATH": path}))
+        except ValueError:
+            return argv[0], []
+        if words[:1] and words[0].startswith("PATH="):
+            path, words = words[0].removeprefix("PATH="), words[1:]
+        if words[:1] == ["exec"]:
+            words = words[1:]
+        if words and "/" not in words[0]:
+            words[0] = shutil.which(words[0], path=path) or words[0]
+        return argv[0], words
+    # [interpreter, script, "mcp"], or [script, "mcp"] when the script runs itself.
+    return (None, argv) if argv[1:] == ["mcp"] else (argv[0], argv[1:])
+
+
 def _same_cli_args(args: Any, expected: list[str]) -> bool:
     """Whether a registered server runs this RemCTL.
 
@@ -2664,7 +2763,8 @@ def _same_cli_args(args: Any, expected: list[str]) -> bool:
     if len(args) != len(expected) or args[1:] != expected[1:] or not isinstance(args[0], str):
         return False
     try:
-        return Path(args[0]).expanduser().resolve() == Path(expected[0]).resolve()
+        # No ~ here: apps start the server without a shell, so ~/bin/remctl names no file.
+        return os.path.isabs(args[0]) and Path(args[0]).resolve() == Path(expected[0]).resolve()
     except (OSError, RuntimeError, ValueError):
         return False
 
@@ -2754,29 +2854,35 @@ def registration_status(cli_path: Path | None = None, *, claude_config: Path | N
                 continue
             # Any working interpreter will do. Comparing it with the Python that runs
             # this check flags every app that was registered from a different one.
-            if not _same_cli_args(server.get("args"), expected_args):
+            interpreter, launched = _launched_args(server, expands_braces=entry["client"] == "claude-code")
+            if not _same_cli_args(launched, expected_args):
                 problem = "different_cli"
             else:
-                problem = interpreter_problem(server.get("command"))
+                # A script that runs itself names RemCTL's Python on its own first line.
+                problem = interpreter_problem(interpreter) if interpreter is not None else None
             entry["current"] = problem is None
             if problem:
                 entry["staleReason"] = problem
     return entries
 
 
-def config_snippets(cli_path: Path) -> dict[str, str]:
+def _toml_snippet(command: str, args: list[str]) -> str:
+    return f"[mcp_servers.{SERVER_NAME}]\ncommand = {json.dumps(command)}\nargs = {json.dumps(args)}\n"
+
+
+def config_snippets(cli_path: Path, *, public_cli: Path | None = None) -> dict[str, str]:
     command, args = server_command(cli_path)
     json_snippet = json.dumps({"mcpServers": {SERVER_NAME: {"command": command, "args": args}}}, indent=2)
-    toml_snippet = (
-        f"[mcp_servers.{SERVER_NAME}]\n"
-        f"command = {json.dumps(command)}\n"
-        f"args = {json.dumps(args)}\n"
-    )
+    toml_snippet = _toml_snippet(command, args)
+    # For a project's shared .mcp.json or .codex/config.toml: no user-specific paths.
+    project_command, project_args = project_server_command(public_cli or cli_path)
     shell = " ".join(_shell_quote(item) for item in [command, *args])
     return {
         "command": shell,
         "json": json_snippet,
         "toml": toml_snippet,
+        "project-json": json.dumps({"mcpServers": {SERVER_NAME: {"command": project_command, "args": project_args}}}, indent=2),
+        "project-toml": _toml_snippet(project_command, project_args),
         "claude-code": f"claude mcp add --scope user --transport stdio {SERVER_NAME} -- {shell}",
         "codex": f"codex mcp add {SERVER_NAME} -- {shell}",
         # Hermes Agent reads mcp_servers from ~/.hermes/config.yaml. JSON strings are valid YAML scalars.

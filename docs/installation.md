@@ -118,7 +118,7 @@ The host shows a RemCTL Permissions window. Click Continue, and macOS asks wheth
 
 ### Automation right after a restart
 
-A host that just started may report Automation as `targetNotRunning` or `unknown` until it can check with the Reminders app. `doctor` waits up to three seconds, then reports a state it still can't read as a warning, not a failure: reads and writes work in the meantime, and the host clears it on its own. Reminders doesn't need to stay open. A refused grant is still a failure. Flagging (`flag`, `unflag`, `add --flag`) writes through ReminderKit first, without opening Reminders, and uses Automation only when the private helper is unavailable or its write fails. A few other writes still fall back to Automation in rare cases.
+A host that just started reports Automation as `unknown` until its first check, and as `targetNotRunning` while the Reminders app is closed, because macOS answers that check only while Reminders is open. `doctor` waits up to three seconds, then reports a state it still can't read as a warning, not a failure: reads and writes work in the meantime. `unknown` clears on its own within seconds. For `targetNotRunning`, open Reminders once (`open -g -a Reminders`): the host checks within seconds and keeps the answer, so Reminders doesn't need to stay open. After a restart or an upgrade nothing opens Reminders for you, so the warning stays until you do. A refused grant is still a failure. Flagging (`flag`, `unflag`, `add --flag`) writes through ReminderKit first, without opening Reminders, and uses Automation only when the private helper is unavailable or its write fails. A few other writes still fall back to Automation in rare cases.
 
 ### The host keeps restarting
 

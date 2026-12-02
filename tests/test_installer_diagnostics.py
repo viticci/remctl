@@ -113,3 +113,19 @@ class InstallerDiagnosticTests(unittest.TestCase):
                 path.write_bytes(plistlib.dumps(value))
                 result = subprocess.run([os.sys.executable,'-I','-S','-',str(path),expected['Label'],'/host','/socket'], input=code, text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0 if value is expected else 1, result.stderr)
+
+
+class PlainInstallTests(unittest.TestCase):
+    def test_no_arguments_reaches_the_download_on_macos_bash(self):
+        # Upgrades run a plain `./install.sh`; macOS's /bin/bash 3.2 calls an empty array unbound under set -u (#88).
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / 'checkout'
+            (root / 'scripts').mkdir(parents=True)
+            (root / 'install.sh').write_text((ROOT / 'install.sh').read_text())
+            stub = root / 'scripts' / 'download_release.sh'
+            stub.write_text('#!/bin/bash\necho "download with $# arguments"\n')
+            stub.chmod(0o755)
+            env = {'HOME': tmp, 'PATH': '/usr/bin:/bin'}
+            result = subprocess.run(['/bin/bash', str(root / 'install.sh')], env=env, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('download with 0 arguments', result.stdout)

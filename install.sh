@@ -197,7 +197,7 @@ if [[ "$FROM_SOURCE" == "1" ]]; then
     ALLOW_LOCAL_BUILD=1
 fi
 if [[ -z "$PREBUILT_APP" && "$SKIP_LAUNCHSERVICES" != "1" && -z "${REMCTL_CAPABILITY_PYTHON:-}" ]]; then
-    exec "$SCRIPT_DIR/scripts/download_release.sh" "${ORIGINAL_ARGS[@]}"
+    exec "$SCRIPT_DIR/scripts/download_release.sh" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
 fi
 PREBUILT_COPY=""
 if [[ -n "$PREBUILT_APP" ]]; then
