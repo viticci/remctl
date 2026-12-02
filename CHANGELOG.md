@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- Raycast extension, from the Store review ([raycast/extensions#34299](https://github.com/raycast/extensions/pull/34299)). These changes are only in `raycast/`, which the RemCTL download doesn't include; reinstall the extension from source to get them.
+  - A failed read now shows an error, with Try Again, instead of an empty list.
+  - Switching lists while one is loading no longer shows the previous list's reminders.
+  - Forms for sections, groups, templates, smart lists, and subtasks stay open with what you typed when a save fails.
+  - With Reminders Features off, the edit form hides tag and link edits it can't save.
+  - Exporting a list keeps an earlier export of it ("Groceries 2.csv").
+  - Long selected text keeps its ending in the notes.
+  - The reminder AI tools can use Reminders Features even when the preference is off, as the README says.
+  - The AI is told when results were shortened.
+
 ## 2.8.0 — 2026-12-02
 
 ### New
