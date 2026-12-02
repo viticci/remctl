@@ -1,9 +1,10 @@
 import { BrowserExtension, environment, LaunchProps, showHUD, showToast, Toast } from "@raycast/api";
 import { quickAdd } from "./lib/quick";
-import { showFailure } from "./lib/setup";
+import { openSetupIfMissing, showFailure } from "./lib/setup";
 
 /** Save the browser's active tab as a reminder; with private features on, the URL is a rich link. */
 export default async function Command(props: LaunchProps<{ arguments: Arguments.RemindMeAboutTab }>) {
+  if (await openSetupIfMissing()) return;
   if (!environment.canAccess(BrowserExtension)) {
     await showToast({ style: Toast.Style.Failure, title: "Install the Raycast browser extension first" });
     return;

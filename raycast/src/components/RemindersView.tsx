@@ -17,8 +17,6 @@ import { ReminderActions, type Neighbors } from "./ReminderActions";
 import { ReminderDetail } from "./ReminderDetail";
 import { ReminderForm } from "./ReminderForm";
 import { useBadges } from "./useBadges";
-import { setupProblemFrom } from "../lib/setup";
-import { SetupScreen } from "./SetupScreen";
 
 export type ViewId =
   "today" | "upcoming" | "flagged" | "urgent" | "overdue" | "all" | "completed" | `list:${number}` | `smart:${number}`;
@@ -169,7 +167,7 @@ export function RemindersView({
   const [view, setView] = useState<ViewId>(initialView);
   const [showDetail, setShowDetail] = useCachedState("show-detail", false);
   const [showCompleted, setShowCompleted] = useState(false);
-  const { snapshot, isLoading, revalidate, error } = useSnapshot();
+  const { snapshot, isLoading, revalidate } = useSnapshot();
   useBadges(snapshot?.lists);
 
   const listId = view.startsWith("list:") ? Number(view.slice(5)) : undefined;
@@ -265,9 +263,6 @@ export function RemindersView({
     description: "Press ⌘N to add one.",
     icon: Icon.CheckList,
   };
-
-  const problem = snapshot ? undefined : setupProblemFrom(error);
-  if (problem) return <SetupScreen problem={problem} onRetry={refresh} />;
 
   return (
     <List

@@ -125,9 +125,14 @@ export function runRemctl(args: string[], options: { input?: string; timeoutMs?:
   });
 }
 
-/** RemCTL prints `{"status": "error", "code", "message"}` on stderr. */
+/**
+ * RemCTL prints `{"status": "error", "code", "message"}` on stderr, except when the
+ * Capability Host itself fails: then it prints `Error: RemCTL Capability Host [code]: message`.
+ */
 function errorFrom(result: RunResult): RemctlError {
   const parsed = parseJSON(result.stderr) as { code?: string; message?: string; error?: string } | undefined;
+  const host = result.stderr.match(/^Error: RemCTL Capability Host \[([a-z_]+)\]: (.*)$/m);
+  if (!parsed && host) return new RemctlError(host[2], host[1], result.json);
   const message =
     parsed?.message ??
     parsed?.error ??

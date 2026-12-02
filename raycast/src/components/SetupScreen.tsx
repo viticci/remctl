@@ -8,8 +8,16 @@ import {
   LaunchType,
   openExtensionPreferences,
 } from "@raycast/api";
-import { ComponentType, useState } from "react";
-import { DOWNLOAD_URL, INSTALL_URL, installProblem, SETUP_COMMAND, type SetupProblem } from "../lib/setup";
+import { ComponentType, useCallback, useEffect, useState } from "react";
+import { cachedSnapshot, fetchSnapshot } from "../lib/store";
+import {
+  DOWNLOAD_URL,
+  INSTALL_URL,
+  installProblem,
+  SETUP_COMMAND,
+  setupProblemFrom,
+  type SetupProblem,
+} from "../lib/setup";
 
 const INSTALL_MARKDOWN = `
 ![RemCTL](icon.png?raycast-width=80&raycast-height=80)
@@ -79,11 +87,37 @@ export function SetupScreen({ problem, onRetry }: { problem: SetupProblem; onRet
   );
 }
 
-/** Wrap a view command so it shows the install screen, not an error, when RemCTL is missing. */
-export function withRemctl<P extends object>(Command: ComponentType<P>) {
+/**
+ * Wrap a view command so it shows a setup screen, not an error, when RemCTL is missing or not ready.
+ * Readiness is probed with one snapshot read, and only when there is no cached snapshot yet
+ * (a first run), so later launches stay instant. RemCTL Status skips the probe: it reports readiness itself.
+ */
+export function withRemctl<P extends object>(Command: ComponentType<P>, { probe = true } = {}) {
   return function RemctlGate(props: P) {
     const [problem, setProblem] = useState(installProblem);
-    if (problem) return <SetupScreen problem={problem} onRetry={() => setProblem(installProblem())} />;
+    const [ready, setReady] = useState(() => !probe || cachedSnapshot() !== undefined);
+
+    const check = useCallback(async () => {
+      const missing = installProblem();
+      setProblem(missing);
+      if (missing || !probe) return;
+      try {
+        await fetchSnapshot();
+        setReady(true);
+      } catch (error) {
+        // Ordinary failures are left to the command; only setup problems stop it here.
+        const found = setupProblemFrom(error);
+        setProblem(found);
+        if (!found) setReady(true);
+      }
+    }, []);
+
+    useEffect(() => {
+      if (!problem && !ready) void check();
+    }, []);
+
+    if (problem) return <SetupScreen problem={problem} onRetry={() => void check()} />;
+    if (!ready) return <Detail isLoading markdown="" />;
     return <Command {...props} />;
   };
 }

@@ -2,9 +2,10 @@ import { LaunchProps, showHUD, showToast, Toast } from "@raycast/api";
 
 import { parseQuickAdd, quickAdd } from "./lib/quick";
 import { cachedSnapshot } from "./lib/store";
-import { showFailure } from "./lib/setup";
+import { openSetupIfMissing, showFailure } from "./lib/setup";
 
 export default async function Command(props: LaunchProps<{ arguments: Arguments.QuickAdd }>) {
+  if (await openSetupIfMissing()) return;
   const text = props.fallbackText ?? props.arguments.title;
   const fields = parseQuickAdd(text);
   if (!fields.title) {

@@ -13,8 +13,7 @@ import { ListForm, NameForm, SmartListForm } from "./components/ListForms";
 import { ReminderForm } from "./components/ReminderForm";
 import { RemindersView, type ViewId } from "./components/RemindersView";
 import { useBadges } from "./components/useBadges";
-import { SetupScreen, withRemctl } from "./components/SetupScreen";
-import { setupProblemFrom } from "./lib/setup";
+import { withRemctl } from "./components/SetupScreen";
 
 /** Built-in smart lists map to RemCTL's own views. */
 const BUILT_IN_VIEWS: Record<string, ViewId> = {
@@ -27,7 +26,7 @@ const BUILT_IN_VIEWS: Record<string, ViewId> = {
 };
 
 function Command() {
-  const { snapshot, isLoading, revalidate, error } = useSnapshot();
+  const { snapshot, isLoading, revalidate } = useSnapshot();
   useBadges(snapshot?.lists);
   const lists = snapshot?.lists ?? [];
   const smartLists = snapshot?.smartLists ?? [];
@@ -58,8 +57,6 @@ function Command() {
     flagged: counts?.flagged,
     urgent: snapshot ? snapshot.items.filter((item) => item.urgent && !item.completed).length : undefined,
   };
-  const problem = snapshot ? undefined : setupProblemFrom(error);
-  if (problem) return <SetupScreen problem={problem} onRetry={revalidate} />;
 
   return (
     <List isLoading={isLoading} searchBarPlaceholder="Search lists">

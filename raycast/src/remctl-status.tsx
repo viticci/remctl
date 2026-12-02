@@ -110,4 +110,4 @@ function Command() {
   );
 }
 
-export default withRemctl(Command);
+export default withRemctl(Command, { probe: false });

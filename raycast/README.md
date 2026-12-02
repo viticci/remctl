@@ -11,7 +11,7 @@ This extension works through [RemCTL](https://github.com/viticci/remctl), a free
 
 RemCTL 2.8 or later is required, on macOS 14 or later with iCloud Reminders turned on. On an Intel Mac, [build RemCTL from source](https://github.com/viticci/remctl#install).
 
-If RemCTL is missing or not ready, every command opens a setup screen that says what to do next, instead of showing an error.
+If RemCTL is missing or not ready, the extension says what to do next instead of showing an error.
 
 ## Commands
 
@@ -47,12 +47,12 @@ A bundled **Daily Review** skill walks through overdue, today, and flagged remin
 ## Preferences
 
 - **Default List**: where Quick Add and the capture commands put new reminders.
-- **Reminders Features**: turn off to use only Apple's public Reminders features (no sections, synced tags, or subtasks).
+- **Reminders Features**: turn off to make every change through Apple's public Reminders API only. Sections, synced tags, subtasks, and list appearance then can't be changed from Raycast.
 - **RemCTL Path** and **Python**: only needed if RemCTL isn't installed in its usual place (`~/bin/remctl`).
 
 ## Privacy
 
-The extension talks only to RemCTL on your Mac, and RemCTL talks only to Reminders. Nothing is sent anywhere else. When you use Raycast AI, your prompt and the reminders the AI reads go to the model you picked in Raycast, as with any AI extension.
+The extension talks only to RemCTL on your Mac, and RemCTL talks only to Reminders. The one exception is a location reminder: RemCTL sends the address you type to Apple's geocoding service to find its coordinates. When you use Raycast AI, your prompt and the reminders the AI reads go to the model you picked in Raycast, as with any AI extension.
 
 ## Build it yourself
 

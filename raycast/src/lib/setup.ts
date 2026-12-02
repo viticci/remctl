@@ -1,4 +1,4 @@
-import { Clipboard, open, showToast, Toast } from "@raycast/api";
+import { Clipboard, launchCommand, LaunchType, open, showToast, Toast } from "@raycast/api";
 import { INSTALL_URL, RemctlError, resolveRemctl } from "./remctl";
 
 export { INSTALL_URL };
@@ -30,9 +30,15 @@ export function setupProblemFrom(error: unknown): SetupProblem | undefined {
     code === "python_missing" ||
     ((code.startsWith("capability_host_") || code.startsWith("host_")) &&
       !code.includes("busy") &&
-      code !== "capability_host_error") ||
-    /Full Disk Access|remctl onboard/i.test(error.message);
+      code !== "capability_host_error");
   return notReady ? { kind: "setup", message: error.message } : undefined;
+}
+
+/** For commands without a view: open the install screen if RemCTL is missing. Returns true if it did. */
+export async function openSetupIfMissing() {
+  if (!installProblem()) return false;
+  await launchCommand({ name: "remctl-status", type: LaunchType.UserInitiated });
+  return true;
 }
 
 /** The failure toast for no-view commands, with a way forward when RemCTL is missing or not set up. */

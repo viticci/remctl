@@ -8,7 +8,7 @@ Until the extension is in the Raycast Store, or if you want to run your own copy
 
 - RemCTL 2.8 or later, installed and set up: `remctl doctor` says it's ready. See [Install](../README.md#install).
 - [Raycast](https://www.raycast.com).
-- Node.js 22.22 or later, with npm. For example, `brew install node`.
+- Node.js 22.22.2 or later, with npm. For example, `brew install node`.
 
 Then:
 
