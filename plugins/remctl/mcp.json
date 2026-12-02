@@ -10,7 +10,7 @@
       ],
       "env": {
         "REMCTL_PLUGIN": "1",
-        "REMCTL_PLUGIN_BUILD": "9c9358dfb9bfa6ef"
+        "REMCTL_PLUGIN_BUILD": "835ca01e80bafed8"
       }
     }
   }
