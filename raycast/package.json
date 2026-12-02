@@ -426,6 +426,7 @@
     "dev": "ray develop",
     "fix-lint": "ray lint --fix",
     "lint": "ray lint",
-    "evals": "ray evals"
+    "evals": "ray evals",
+    "publish": "npx @raycast/api@latest publish"
   }
 }

@@ -160,6 +160,10 @@ Open 'Reminders' in the Codex sidebar, or ask Codex to open your Reminders works
 
 ![The command palette](https://cdn.macstories.net/images/uploads/2026/09/30/13-command-palette-light-1790776824784-63935204c2.png)
 
+## Use it in Raycast
+
+The [Raycast extension](raycast/README.md) puts Today, Upcoming, Flagged, search, and every list in Raycast, with forms for every RemCTL write, a menu bar item, Quick Add from root search, and Raycast AI tools that ask before each change. It needs RemCTL 2.8 or later. Until it's in the Raycast Store, [install it from source](docs/raycast.md#install-from-source): clone this repo, then run `npm ci && npm run dev` in `raycast/`.
+
 ## Private metadata
 
 Some Reminders features have no public API: sections, synced tags, rich links, image attachments, subtasks, shared-list assignment, urgent reminders, Early Reminders, When Messaging a Person, manual ordering and subtask nesting, list icons, Groceries lists, list groups, custom smart lists and their sections, and templates. RemCTL writes them only when you pass `--private`:
@@ -202,6 +206,7 @@ It stops the Capability Host and removes the app, the CLI, its background servic
 - [MCP server](docs/mcp.md)
 - [Codex plugin](docs/desktop-plugin.md)
 - [Hermes Agent](docs/hermes.md)
+- [Raycast extension](docs/raycast.md)
 - [Private metadata](docs/private-metadata.md)
 - [Architecture](docs/architecture.md)
 - [Agent manual](SKILL.md)
@@ -222,6 +227,7 @@ It stops the Capability Host and removes the app, the CLI, its background servic
 | `plugins/claude-code/`, `.claude-plugin/` | Claude Code plugin (MCP server and the Today mod) and its marketplace |
 | `plugins/remctl/`, `.agents/plugins/` | Codex plugin manifest, skills, and marketplace |
 | `ui/` | Workspace source (only needed to change the interface) |
+| `raycast/` | Raycast extension |
 | `scripts/` | Release builds, notarization, signing, and live test matrices |
 | `install.sh`, `uninstall.sh` | Installer and uninstaller |
 

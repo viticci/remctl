@@ -3,11 +3,12 @@ import { useForm } from "@raycast/utils";
 import { readFile } from "node:fs/promises";
 import { runRemctl } from "./lib/remctl";
 import { refreshEverything } from "./lib/store";
+import { withRemctl } from "./components/SetupScreen";
 
 type Values = { file: string[]; dryRun: boolean };
 
 /** `remctl import`: validates the whole file first, and can stop there. */
-export default function Command() {
+function Command() {
   const { handleSubmit, itemProps } = useForm<Values>({
     initialValues: { dryRun: true },
     validation: { file: (value) => (value?.length ? undefined : "Choose a JSON file") },
@@ -48,3 +49,5 @@ export default function Command() {
     </Form>
   );
 }
+
+export default withRemctl(Command);

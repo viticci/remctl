@@ -1,5 +1,8 @@
 import { RemindersView } from "./components/RemindersView";
+import { withRemctl } from "./components/SetupScreen";
 
-export default function Command() {
+function Command() {
   return <RemindersView initialView="flagged" />;
 }
+
+export default withRemctl(Command);

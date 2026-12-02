@@ -2,6 +2,7 @@ import { LaunchProps, showHUD, showToast, Toast } from "@raycast/api";
 
 import { parseQuickAdd, quickAdd } from "./lib/quick";
 import { cachedSnapshot } from "./lib/store";
+import { showFailure } from "./lib/setup";
 
 export default async function Command(props: LaunchProps<{ arguments: Arguments.QuickAdd }>) {
   const text = props.fallbackText ?? props.arguments.title;
@@ -19,10 +20,6 @@ export default async function Command(props: LaunchProps<{ arguments: Arguments.
     const due = props.arguments.due ? ` · ${props.arguments.due}` : "";
     await showHUD(`✓ Added “${fields.title}”${list ? ` to ${list}` : ""}${due}`);
   } catch (error) {
-    await showToast({
-      style: Toast.Style.Failure,
-      title: "Couldn't add the reminder",
-      message: error instanceof Error ? error.message : String(error),
-    });
+    await showFailure("Couldn't add the reminder", error);
   }
 }

@@ -16,6 +16,9 @@ export class RemctlError extends Error {
   }
 }
 
+/** Where people install RemCTL. */
+export const INSTALL_URL = "https://github.com/viticci/remctl#install";
+
 type Resolved = { python: string; script: string };
 let resolved: Resolved | undefined;
 
@@ -51,7 +54,7 @@ export function resolveRemctl(): Resolved {
   const script = expand(prefs.remctlPath?.trim() || "~/bin/remctl");
   if (!existsSync(script)) {
     throw new RemctlError(
-      `RemCTL isn't installed at ${script}. Install it, or set its path in preferences.`,
+      `RemCTL isn't installed at ${script}. Install it from ${INSTALL_URL}, or set its path in the extension's preferences.`,
       "remctl_missing",
     );
   }

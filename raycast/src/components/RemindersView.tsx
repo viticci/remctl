@@ -17,6 +17,8 @@ import { ReminderActions, type Neighbors } from "./ReminderActions";
 import { ReminderDetail } from "./ReminderDetail";
 import { ReminderForm } from "./ReminderForm";
 import { useBadges } from "./useBadges";
+import { setupProblemFrom } from "../lib/setup";
+import { SetupScreen } from "./SetupScreen";
 
 export type ViewId =
   "today" | "upcoming" | "flagged" | "urgent" | "overdue" | "all" | "completed" | `list:${number}` | `smart:${number}`;
@@ -115,13 +117,17 @@ function groupsFor(view: ViewId, items: Reminder[], snapshot: Snapshot | undefin
       items: nestSubtasks(items.filter((item) => item.listId === child.id)),
     }));
   }
+  // Subtasks carry no section of their own: they sit in their parent's.
+  const byId = new Map(items.map((item) => [item.id, item]));
+  const sectionOf = (item: Reminder) =>
+    (item.parentID !== undefined ? byId.get(item.parentID)?.section : item.section) ?? "";
   const order: string[] = [];
-  for (const item of items) if (!order.includes(item.section ?? "")) order.push(item.section ?? "");
+  for (const item of items) if (!order.includes(sectionOf(item))) order.push(sectionOf(item));
   order.sort((a, b) => (a === "" ? -1 : b === "" ? 1 : 0));
   return order.map((section) => ({
     id: `s${section}`,
     title: section || undefined,
-    items: nestSubtasks(items.filter((item) => (item.section ?? "") === section)),
+    items: nestSubtasks(items.filter((item) => sectionOf(item) === section)),
   }));
 }
 
@@ -163,7 +169,7 @@ export function RemindersView({
   const [view, setView] = useState<ViewId>(initialView);
   const [showDetail, setShowDetail] = useCachedState("show-detail", false);
   const [showCompleted, setShowCompleted] = useState(false);
-  const { snapshot, isLoading, revalidate } = useSnapshot();
+  const { snapshot, isLoading, revalidate, error } = useSnapshot();
   useBadges(snapshot?.lists);
 
   const listId = view.startsWith("list:") ? Number(view.slice(5)) : undefined;
@@ -259,6 +265,9 @@ export function RemindersView({
     description: "Press ⌘N to add one.",
     icon: Icon.CheckList,
   };
+
+  const problem = snapshot ? undefined : setupProblemFrom(error);
+  if (problem) return <SetupScreen problem={problem} onRetry={refresh} />;
 
   return (
     <List

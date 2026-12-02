@@ -13,6 +13,8 @@ import { ListForm, NameForm, SmartListForm } from "./components/ListForms";
 import { ReminderForm } from "./components/ReminderForm";
 import { RemindersView, type ViewId } from "./components/RemindersView";
 import { useBadges } from "./components/useBadges";
+import { SetupScreen, withRemctl } from "./components/SetupScreen";
+import { setupProblemFrom } from "./lib/setup";
 
 /** Built-in smart lists map to RemCTL's own views. */
 const BUILT_IN_VIEWS: Record<string, ViewId> = {
@@ -24,8 +26,8 @@ const BUILT_IN_VIEWS: Record<string, ViewId> = {
   "com.apple.reminders.smartlist.scheduled": "upcoming",
 };
 
-export default function Command() {
-  const { snapshot, isLoading, revalidate } = useSnapshot();
+function Command() {
+  const { snapshot, isLoading, revalidate, error } = useSnapshot();
   useBadges(snapshot?.lists);
   const lists = snapshot?.lists ?? [];
   const smartLists = snapshot?.smartLists ?? [];
@@ -56,6 +58,8 @@ export default function Command() {
     flagged: counts?.flagged,
     urgent: snapshot ? snapshot.items.filter((item) => item.urgent && !item.completed).length : undefined,
   };
+  const problem = snapshot ? undefined : setupProblemFrom(error);
+  if (problem) return <SetupScreen problem={problem} onRetry={revalidate} />;
 
   return (
     <List isLoading={isLoading} searchBarPlaceholder="Search lists">
@@ -107,9 +111,13 @@ function ListItem({ list, snapshot, onRefresh }: { list: ReminderList; snapshot?
   if (list.isGroceries) accessories.push({ icon: Icon.Cart, tooltip: "Groceries" });
   if (sections.length)
     accessories.push({ icon: Icon.Tag, text: String(sections.length), tooltip: pluralize(sections.length, "section") });
-  accessories.push({
-    text: { value: String(list.count ?? 0), color: list.count ? Color.PrimaryText : Color.SecondaryText },
-  });
+  // A group has no count of its own: show the total of its lists.
+  const count = list.isGroup
+    ? (snapshot?.lists ?? [])
+        .filter((child) => child.parentListId === list.id || child.group === list.title)
+        .reduce((sum, child) => sum + (child.count ?? 0), 0)
+    : (list.count ?? 0);
+  accessories.push({ text: { value: String(count), color: count ? Color.PrimaryText : Color.SecondaryText } });
   return (
     <List.Item
       id={`list-${list.id}`}
@@ -452,3 +460,5 @@ function SmartListActions({ smart, view, onRefresh }: { smart: SmartList; view: 
     </ActionPanel>
   );
 }
+
+export default withRemctl(Command);

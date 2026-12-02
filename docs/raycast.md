@@ -1,10 +1,39 @@
-# RemCTL for Raycast: plan
+# RemCTL for Raycast
 
-Status: debug build, 2026-12-01. Target: Raycast 2.14, `@raycast/api` 2.14.1.
+The Raycast extension in [`raycast/`](../raycast) puts RemCTL in Raycast: views for Today, Upcoming, Flagged, search, and lists, forms for every RemCTL write, a menu bar item, and 27 Raycast AI tools. [`raycast/README.md`](../raycast/README.md) describes the commands. This page covers installing it by hand and how it works.
 
-## Goal
+## Install from source
 
-A native Raycast extension that puts every RemCTL write command in Raycast's UI and gives Raycast AI a tool for each one, so Reminders can be driven by keyboard or by plain language. It must open instantly and look like Reminders.app.
+Until the extension is in the Raycast Store, or if you want to run your own copy, build it from this repository. You need:
+
+- RemCTL 2.8 or later, installed and set up: `remctl doctor` says it's ready. See [Install](../README.md#install).
+- [Raycast](https://www.raycast.com).
+- Node.js 22.22 or later, with npm. For example, `brew install node`.
+
+Then:
+
+```bash
+git clone https://github.com/viticci/remctl.git
+cd remctl/raycast
+npm ci
+npm run dev
+```
+
+`npm run dev` builds the extension and adds it to Raycast as a development extension; its commands appear in root search right away. Press Ctrl-C to stop it when Raycast shows the commands. The extension stays installed and keeps working after you stop it.
+
+**Update:** in `remctl/raycast`, run `git pull`, `npm ci`, and `npm run dev` again.
+
+**Remove:** uninstall RemCTL in Raycast Settings → Extensions.
+
+**Moving to the Store version:** remove the development copy first, so Raycast doesn't show two sets of RemCTL commands, then install RemCTL from the Store.
+
+If RemCTL isn't installed at `~/bin/remctl`, set **RemCTL Path** in the extension's preferences. The commands show a setup screen until RemCTL is found and ready.
+
+## Publish to the Raycast Store
+
+From `raycast/`, `npm run lint` and `npm run build` must pass. `npm run publish` then opens a pull request against [raycast/extensions](https://github.com/raycast/extensions) as the signed-in GitHub user. Raycast reviews it and publishes the extension when it's merged. Every later release is another `npm run publish`. If someone else changed the extension in that repository, run `npx @raycast/api@latest pull-contributions` first.
+
+Store screenshots live in `raycast/metadata/`: 2000 × 1250 PNGs, at most six, with demo data only.
 
 ## How it talks to RemCTL
 
@@ -12,7 +41,7 @@ A native Raycast extension that puts every RemCTL write command in Raycast's UI 
 - **Reads** use one call, `remctl workspace --request '{"view":"all"}'`. It returns every active reminder (hydrated with notes, links, alarms, recurrence, attachments, subtasks), every list with its count, every section, smart lists, and the sidebar counts, in about 0.4 s. Today, Upcoming, Flagged, Urgent, Overdue, list views, and search are all derived from that snapshot in memory.
 - **Snapshot cache.** The snapshot lives in Raycast's `Cache`, which every command of the extension shares. A command renders from the cache on its first frame, then revalidates once. Writes update the snapshot optimistically, so the row changes before the CLI returns, and roll back on failure.
 - **Ordered list views** (Reminders' manual order and sections) use a per-list workspace query, cached per list.
-- **Python.** Raycast runs with a minimal PATH, and macOS's `/usr/bin/python3` is 3.9. The extension uses, in order: a preference override, Homebrew's `python3`, then the protected Python the Capability Host records in its bundle.
+- **Python.** Raycast runs with a minimal PATH, and macOS's `/usr/bin/python3` is 3.9. The extension uses, in order: a preference override, the protected Python the Capability Host records in its bundle, then Homebrew's `python3`.
 - **List artwork.** `remctl-list-artwork --thumbnails` renders the real Reminders list badges (color plus symbol or emoji) in ~70 ms. PNGs are cached in the extension's support folder and used as list icons.
 
 Coupling to note: `workspace` is RemCTL's internal read API for its desktop clients. The extension lives in this repo, so it is a first-party client of that contract, the same as the Codex workspace.
@@ -63,15 +92,3 @@ Coupling to note: `workspace` is RemCTL's internal read API for its desktop clie
 Reads for AI: `get-reminders` (today, upcoming, overdue, flagged, urgent), `search-reminders`, `get-lists`, `show-list`, `get-list-details`, `get-reminder`, `get-smart-lists`, `get-templates`, `get-tags`, `get-recently-deleted`, `lookup-location`, `get-stats`.
 
 Private features (`--private`) are added automatically when a field needs them, and hidden entirely when the preference is off.
-
-## Phases
-
-1. **Debug build (this branch).** Shared core, Today, Upcoming, Flagged, Search, My Lists, Add/Edit, Quick Add, menu bar, all AI tools, mentions, instructions, evals, skill.
-2. **Breadth.** Recently Deleted, Templates, Tags, Status, Import, browser tab, selection, attachments preview.
-3. **Speed.** Measure open-to-first-frame and write latency; consider a direct socket client to skip ~0.2 s of Python startup per write.
-4. **Ship.** Decide on Store vs private distribution (it depends on a local CLI), icons, screenshots, README.
-
-## Open questions
-
-- Ship in this repo (`raycast/`) or as its own repo? This plan assumes the repo, next to the other clients.
-- Raycast AI features need Raycast Pro; the UI commands do not.

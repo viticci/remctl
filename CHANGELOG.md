@@ -4,7 +4,7 @@
 
 ### New
 
-- A native Raycast extension, in `raycast/`. It has commands for Today, Upcoming, Flagged, search, lists, adding and quick-adding reminders, a menu bar item, Recently Deleted, and templates, and covers every RemCTL write. Raycast AI gets 27 RemCTL tools that ask before every change, and `@` mentions for reminders and lists. Every command reads one shared RemCTL snapshot, so views open from cache and refresh in the background. See `raycast/README.md`.
+- A native Raycast extension, in `raycast/`. It has commands for Today, Upcoming, Flagged, search, lists, adding and quick-adding reminders, a menu bar item, Recently Deleted, and templates, and covers every RemCTL write. Raycast AI gets 27 RemCTL tools that ask before every change, and `@` mentions for reminders and lists. Every command reads one shared RemCTL snapshot, so views open from cache and refresh in the background. When RemCTL is missing or not set up, commands open a setup screen with the next step instead of an error. Until it's in the Raycast Store, [install it from source](docs/raycast.md#install-from-source). See `raycast/README.md`.
 
 ### Fixes
 

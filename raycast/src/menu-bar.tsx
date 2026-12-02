@@ -13,13 +13,14 @@ import { dayDiff, dueLabel, isDueByToday, shownDate } from "./lib/dates";
 import { reminderIcon } from "./lib/format";
 import { remctl } from "./lib/remctl";
 import { mutate, useSnapshot } from "./lib/store";
+import { INSTALL_URL, setupProblemFrom } from "./lib/setup";
 import type { Reminder } from "./lib/types";
 
 const shorten = (text: string, max = 28) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 /** Today's reminders in the menu bar. Click completes; ⌥-click opens Reminders. */
 export default function Command() {
-  const { snapshot, isLoading } = useSnapshot();
+  const { snapshot, isLoading, error } = useSnapshot();
   const style = getPreferenceValues<Preferences.MenuBar>().menuBarStyle ?? "count";
   const lists = new Map((snapshot?.lists ?? []).map((list) => [list.id, list]));
   const due = (snapshot?.items ?? [])
@@ -57,6 +58,26 @@ export default function Command() {
       }
     />
   );
+
+  const problem = snapshot ? undefined : setupProblemFrom(error);
+  if (problem) {
+    const install = problem.kind === "install";
+    return (
+      <MenuBarExtra
+        isLoading={isLoading}
+        icon={Icon.CheckList}
+        tooltip={install ? "RemCTL isn't installed" : "RemCTL isn't ready"}
+      >
+        <MenuBarExtra.Item
+          title={install ? "Install RemCTL…" : "Finish Setting Up RemCTL…"}
+          icon={install ? Icon.Download : Icon.Heartbeat}
+          onAction={() =>
+            install ? open(INSTALL_URL) : launchCommand({ name: "remctl-status", type: LaunchType.UserInitiated })
+          }
+        />
+      </MenuBarExtra>
+    );
+  }
 
   return (
     <MenuBarExtra

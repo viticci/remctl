@@ -6,12 +6,13 @@ import { listIcon, pluralize } from "./lib/format";
 import { privateFeaturesEnabled, remctl } from "./lib/remctl";
 import { mutate, useSnapshot } from "./lib/store";
 import type { Reminder } from "./lib/types";
+import { withRemctl } from "./components/SetupScreen";
 
 type Deleted = Reminder & { restoreId: number; subtasks?: Reminder[] };
 type Page = { items: Deleted[]; total: number; hasMore: boolean; nextOffset: number | null };
 
 /** Apple's Recently Deleted view. Restoring needs a destination list in the same account. */
-export default function Command() {
+function Command() {
   const { snapshot } = useSnapshot();
   const lists = (snapshot?.lists ?? []).filter((list) => !list.isGroup);
   const { data, isLoading, revalidate, pagination } = useCachedPromise(
@@ -79,3 +80,5 @@ export default function Command() {
     </List>
   );
 }
+
+export default withRemctl(Command);

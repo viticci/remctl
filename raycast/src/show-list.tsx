@@ -1,9 +1,10 @@
 import { Detail, LaunchProps } from "@raycast/api";
 import { RemindersView } from "./components/RemindersView";
 import { cachedSnapshot, useSnapshot } from "./lib/store";
+import { withRemctl } from "./components/SetupScreen";
 
 /** Open one list by name or numeric id. Quicklinks made from My Lists land here. */
-export default function Command(props: LaunchProps<{ arguments: Arguments.ShowList }>) {
+function Command(props: LaunchProps<{ arguments: Arguments.ShowList }>) {
   const { snapshot } = useSnapshot();
   const query = props.arguments.list.trim().toLowerCase();
   const lists = (snapshot ?? cachedSnapshot())?.lists ?? [];
@@ -16,3 +17,5 @@ export default function Command(props: LaunchProps<{ arguments: Arguments.ShowLi
   }
   return <RemindersView initialView={`list:${list.id}`} />;
 }
+
+export default withRemctl(Command);

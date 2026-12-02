@@ -1,0 +1,65 @@
+import { Clipboard, open, showToast, Toast } from "@raycast/api";
+import { INSTALL_URL, RemctlError, resolveRemctl } from "./remctl";
+
+export { INSTALL_URL };
+export const DOWNLOAD_URL = "https://github.com/viticci/remctl/releases/latest";
+export const SETUP_COMMAND = "remctl onboard";
+
+/**
+ * Why the extension can't reach Reminders yet.
+ * "install": no RemCTL at the configured path. "setup": RemCTL is there but not ready.
+ */
+export type SetupProblem = { kind: "install" | "setup"; message: string };
+
+/** A cheap check that runs before a command draws: is RemCTL installed? */
+export function installProblem(): SetupProblem | undefined {
+  try {
+    resolveRemctl();
+    return undefined;
+  } catch (error) {
+    return setupProblemFrom(error);
+  }
+}
+
+/** Map a RemCTL error to a setup problem, or undefined if it is an ordinary failure. */
+export function setupProblemFrom(error: unknown): SetupProblem | undefined {
+  if (!(error instanceof RemctlError)) return undefined;
+  if (error.code === "remctl_missing") return { kind: "install", message: error.message };
+  const code = error.code ?? "";
+  const notReady =
+    code === "python_missing" ||
+    ((code.startsWith("capability_host_") || code.startsWith("host_")) &&
+      !code.includes("busy") &&
+      code !== "capability_host_error") ||
+    /Full Disk Access|remctl onboard/i.test(error.message);
+  return notReady ? { kind: "setup", message: error.message } : undefined;
+}
+
+/** The failure toast for no-view commands, with a way forward when RemCTL is missing or not set up. */
+export async function showFailure(title: string, error: unknown) {
+  const problem = setupProblemFrom(error);
+  if (problem?.kind === "install") {
+    await showToast({
+      style: Toast.Style.Failure,
+      title: "RemCTL isn't installed",
+      message: "This extension needs the free RemCTL app.",
+      primaryAction: { title: "Install RemCTL", onAction: () => open(INSTALL_URL) },
+    });
+  } else if (problem) {
+    await showToast({
+      style: Toast.Style.Failure,
+      title: "Finish setting up RemCTL",
+      message: problem.message,
+      primaryAction: {
+        title: `Copy "${SETUP_COMMAND}"`,
+        onAction: () => Clipboard.copy(SETUP_COMMAND),
+      },
+    });
+  } else {
+    await showToast({
+      style: Toast.Style.Failure,
+      title,
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
+}

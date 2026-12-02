@@ -13,9 +13,9 @@ export function listColor(list?: Pick<ReminderList, "color">): Color.ColorLike {
 /** The real Reminders badge when rendered, else an emoji or a tinted list glyph. */
 export function listIcon(list?: ReminderList): Image.ImageLike {
   if (!list) return { source: Icon.List, tintColor: Color.SecondaryText };
+  if (list.isGroup) return { source: Icon.Folder, tintColor: Color.SecondaryText };
   const badge = badgePath(list);
   if (badge) return { source: badge, mask: Image.Mask.RoundedRectangle };
-  if (list.isGroup) return { source: Icon.Folder, tintColor: Color.SecondaryText };
   if (list.badge?.emoji) return list.badge.emoji;
   return { source: list.isGroceries ? Icon.Cart : Icon.BulletPoints, tintColor: listColor(list) };
 }

@@ -1,6 +1,7 @@
 import { Action, ActionPanel, Color, Detail, Icon, Keyboard } from "@raycast/api";
 import { useCachedPromise } from "@raycast/utils";
 import { remctl, resolveRemctl, runRemctl } from "./lib/remctl";
+import { withRemctl } from "./components/SetupScreen";
 
 type Check = { name: string; status: string; detail?: string; fix?: string | null };
 type Doctor = {
@@ -24,7 +25,7 @@ type Stats = {
 const mark = (status: string) => (status === "ok" ? "✅" : status === "warn" || status === "warning" ? "⚠️" : "❌");
 
 /** `remctl doctor` and `remctl stats`, with the interpreter this extension uses. */
-export default function Command() {
+function Command() {
   const doctor = useCachedPromise(() => remctl<Doctor>(["doctor", "--for-agent"]), [], { keepPreviousData: true });
   const stats = useCachedPromise(() => remctl<Stats>(["stats"]), [], { keepPreviousData: true });
   const version = useCachedPromise(async () => {
@@ -108,3 +109,5 @@ export default function Command() {
     />
   );
 }
+
+export default withRemctl(Command);

@@ -1,7 +1,10 @@
 import { RemindersView } from "./components/RemindersView";
+import { withRemctl } from "./components/SetupScreen";
 
-export default function Command() {
+function Command() {
   return (
     <RemindersView initialView="all" searchBarPlaceholder="Search titles, notes, lists, sections, tags, and links" />
   );
 }
+
+export default withRemctl(Command);

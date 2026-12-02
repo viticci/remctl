@@ -5,6 +5,7 @@ import { parseLocal } from "./lib/dates";
 import { pluralize } from "./lib/format";
 import { privateFeaturesEnabled, remctl } from "./lib/remctl";
 import { mutate } from "./lib/store";
+import { withRemctl } from "./components/SetupScreen";
 
 type Template = {
   id: number;
@@ -33,7 +34,7 @@ const emoji = (badge?: string) => {
 };
 
 /** Saved Reminders templates: preview, apply as a new list, or delete. */
-export default function Command() {
+function Command() {
   const [showDetail, setShowDetail] = useCachedState("templates-detail", true);
   const { data, isLoading, revalidate } = useCachedPromise(() => remctl<Template[]>(["templates"]), [], {
     keepPreviousData: true,
@@ -153,3 +154,5 @@ function TemplateDetail({ id }: { id: number }) {
     />
   );
 }
+
+export default withRemctl(Command);
