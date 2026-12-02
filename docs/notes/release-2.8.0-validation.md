@@ -48,3 +48,7 @@ The runtime ID matches 2.7.2's and 2.7.3's, so people updating from either downl
 ## Coverage limits
 
 The disk image's own installer wasn't run on this Mac, for the same reason as 2.7.3: its runtime isn't installed here, and installing it needs an administrator password. Claude Code didn't connect live to a project server, because it waits for a one-time approval of each project's servers. The #90 fix was seen only on this Mac. The Raycast extension wasn't in the Store yet at release time.
+
+## Publication
+
+Published on December 2, 2026. The `v2.8.0` tag points to commit `95baade`, which adds the release notes and this validation on top of the build commit `5f14271`; the disk image was built from `5f14271`. The [public release](https://github.com/viticci/remctl/releases/tag/v2.8.0) is the latest release, not a draft or prerelease. The disk image was downloaded without authentication through the `latest` URL: its bytes, GitHub's asset digest, and SHA-256 (`d11231e236ec97416a566ad2383510a1864588002a2c2beac3f124533b6887b0`) match the verified build, its stapled ticket validates, and a quarantined copy passes Gatekeeper as Notarized Developer ID. `scripts/download_release.sh --dry-run` also verified it.
