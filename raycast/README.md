@@ -47,12 +47,12 @@ A bundled **Daily Review** skill walks through overdue, today, and flagged remin
 ## Preferences
 
 - **Default List**: where Quick Add and the capture commands put new reminders.
-- **Reminders Features**: turn off to make every change through Apple's public Reminders API only. Sections, synced tags, subtasks, and list appearance then can't be changed from Raycast.
+- **Reminders Features**: turn off to stop editing sections, synced tags, subtasks, and list appearance, which use RemCTL's private Reminders helper.
 - **RemCTL Path** and **Python**: only needed if RemCTL isn't installed in its usual place (`~/bin/remctl`).
 
 ## Privacy
 
-The extension talks only to RemCTL on your Mac, and RemCTL talks only to Reminders. The one exception is a location reminder: RemCTL sends the address you type to Apple's geocoding service to find its coordinates. When you use Raycast AI, your prompt and the reminders the AI reads go to the model you picked in Raycast, as with any AI extension.
+The extension talks only to RemCTL on your Mac, and RemCTL talks only to Reminders. The one exception is addresses: when you add a location reminder, or ask Raycast AI to check an address, RemCTL sends that address to Apple's geocoding service to find its coordinates. When you use Raycast AI, your prompt and the reminders the AI reads go to the model you picked in Raycast, as with any AI extension.
 
 ## Build it yourself
 

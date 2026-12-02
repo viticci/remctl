@@ -21,23 +21,37 @@ export function installProblem(): SetupProblem | undefined {
   }
 }
 
+/** Error codes that mean RemCTL is installed but can't reach Reminders yet. */
+const SETUP_CODES = new Set([
+  "python_missing",
+  "reminders_store_unavailable",
+  "capability_host_unavailable",
+  "capability_host_unhealthy",
+  "capability_host_not_installed",
+  "host_runtime_invalid",
+  "host_signature_invalid",
+  "host_signature_check_timeout",
+]);
+
 /** Map a RemCTL error to a setup problem, or undefined if it is an ordinary failure. */
 export function setupProblemFrom(error: unknown): SetupProblem | undefined {
   if (!(error instanceof RemctlError)) return undefined;
   if (error.code === "remctl_missing") return { kind: "install", message: error.message };
-  const code = error.code ?? "";
-  const notReady =
-    code === "python_missing" ||
-    ((code.startsWith("capability_host_") || code.startsWith("host_")) &&
-      !code.includes("busy") &&
-      code !== "capability_host_error");
-  return notReady ? { kind: "setup", message: error.message } : undefined;
+  // A write that may have run is never a setup problem: its warning must reach the user.
+  if (/The request may have run/.test(error.message)) return undefined;
+  return SETUP_CODES.has(error.code ?? "") ? { kind: "setup", message: error.message } : undefined;
 }
 
 /** For commands without a view: open the install screen if RemCTL is missing. Returns true if it did. */
 export async function openSetupIfMissing() {
-  if (!installProblem()) return false;
-  await launchCommand({ name: "remctl-status", type: LaunchType.UserInitiated });
+  const problem = installProblem();
+  if (!problem) return false;
+  try {
+    await launchCommand({ name: "remctl-status", type: LaunchType.UserInitiated });
+  } catch {
+    // RemCTL Status is turned off in Raycast: fall back to a toast with the link.
+    await showFailure("RemCTL isn't installed", new RemctlError(problem.message, "remctl_missing"));
+  }
   return true;
 }
 

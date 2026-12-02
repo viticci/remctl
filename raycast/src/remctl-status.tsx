@@ -1,6 +1,6 @@
 import { Action, ActionPanel, Color, Detail, Icon, Keyboard } from "@raycast/api";
 import { useCachedPromise } from "@raycast/utils";
-import { remctl, resolveRemctl, runRemctl } from "./lib/remctl";
+import { errorFrom, remctl, resolveRemctl, runRemctl } from "./lib/remctl";
 import { withRemctl } from "./components/SetupScreen";
 
 type Check = { name: string; status: string; detail?: string; fix?: string | null };
@@ -26,7 +26,17 @@ const mark = (status: string) => (status === "ok" ? "✅" : status === "warn" ||
 
 /** `remctl doctor` and `remctl stats`, with the interpreter this extension uses. */
 function Command() {
-  const doctor = useCachedPromise(() => remctl<Doctor>(["doctor", "--for-agent"]), [], { keepPreviousData: true });
+  const doctor = useCachedPromise(
+    async () => {
+      // doctor exits 1 when a check fails, but its report is what this screen is for.
+      const result = await runRemctl(["doctor", "--for-agent"]);
+      const report = result.json as Doctor | undefined;
+      if (report && Array.isArray(report.checks)) return report;
+      throw errorFrom(result);
+    },
+    [],
+    { keepPreviousData: true },
+  );
   const stats = useCachedPromise(() => remctl<Stats>(["stats"]), [], { keepPreviousData: true });
   const version = useCachedPromise(async () => {
     const result = await runRemctl(["--version"]);

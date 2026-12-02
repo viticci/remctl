@@ -13844,7 +13844,7 @@ def run_handler_with_fallback(args, handler):
     try:
         handler(args)
     except RemindersDBUnavailable as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        hint = None
         if (
             getattr(args, "cmd", None) in EVENTKIT_READ_COMMANDS
             and hasattr(args, "via_eventkit")
@@ -13855,12 +13855,21 @@ def run_handler_with_fallback(args, handler):
                 if os.environ.get(CAPABILITY_HOST_ACTIVE_ENV) == "1"
                 else "when Full Disk Access is unavailable"
             )
-            print(
+            hint = (
                 "Limited fallback: rerun with --via-eventkit for a read-only EventKit result "
                 f"{access_context}. This mode is not full fidelity and does "
-                "not return RemCTL numeric ids.",
-                file=sys.stderr,
+                "not return RemCTL numeric ids."
             )
+        if getattr(args, "json", False):
+            # Clients such as the Raycast extension read the code to show setup steps.
+            error = {"status": "error", "code": "reminders_store_unavailable", "message": str(exc)}
+            if hint:
+                error["hint"] = hint
+            print(json.dumps(error), file=sys.stderr)
+        else:
+            print(f"Error: {exc}", file=sys.stderr)
+            if hint:
+                print(hint, file=sys.stderr)
         sys.exit(1)
 
 

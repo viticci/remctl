@@ -1,4 +1,12 @@
-import { BrowserExtension, environment, LaunchProps, showHUD, showToast, Toast } from "@raycast/api";
+import {
+  BrowserExtension,
+  environment,
+  getPreferenceValues,
+  LaunchProps,
+  showHUD,
+  showToast,
+  Toast,
+} from "@raycast/api";
 import { quickAdd } from "./lib/quick";
 import { openSetupIfMissing, showFailure } from "./lib/setup";
 
@@ -13,7 +21,8 @@ export default async function Command(props: LaunchProps<{ arguments: Arguments.
     const tab = (await BrowserExtension.getTabs()).find((item) => item.active);
     if (!tab?.url) throw new Error("No active browser tab");
     const title = tab.title?.trim() || new URL(tab.url).host;
-    await quickAdd({ title, url: tab.url, due: props.arguments.due?.trim() || undefined });
+    const list = getPreferenceValues<Preferences>().defaultList?.trim() || undefined;
+    await quickAdd({ title, url: tab.url, list, due: props.arguments.due?.trim() || undefined });
     await showHUD(`✓ Remind me about “${title}”`);
   } catch (error) {
     await showFailure("Couldn't save the tab", error);
