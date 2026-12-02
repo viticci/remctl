@@ -3,6 +3,9 @@ import { compact, findList, freshSnapshot } from "../lib/tools";
 import { workspace } from "../lib/remctl";
 import type { Reminder, WorkspacePage } from "../lib/types";
 
+/** The most reminders one answer carries; larger results say they were shortened. */
+const LIMIT = 200;
+
 type Input = {
   /**
    * Which reminders to read:
@@ -54,10 +57,18 @@ export default async function tool(input: Input) {
       )
       .sort((a, b) => (shownDate(a)?.getTime() ?? Infinity) - (shownDate(b)?.getTime() ?? Infinity));
   }
+  const returned = items.slice(0, LIMIT);
   return {
     view: input.view,
     today: new Date().toDateString(),
     count: items.length,
-    reminders: items.slice(0, 200).map(compact),
+    returned: returned.length,
+    ...(items.length > LIMIT
+      ? {
+          truncated: true,
+          note: `Only the first ${LIMIT} of ${items.length} reminders, soonest first. Narrow the request (a list, or a shorter "upcoming" range) before acting on all of them.`,
+        }
+      : {}),
+    reminders: returned.map(compact),
   };
 }
