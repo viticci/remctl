@@ -156,7 +156,6 @@ assert(buildRecurrenceRule(endSpec)!.recurrenceEnd!.endDate == parseISO("2028-09
             subprocess.run(["swiftc", str(path), "-o", str(binary)], check=True, capture_output=True)
             subprocess.run([str(binary)], check=True, capture_output=True)
 
-    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "requires macOS Swift")
     def test_unreadable_reminders_store_reports_a_json_code(self):
         def blocked(_args):
             raise self.cli.RemindersDBUnavailable("The Reminders store is blocked.")
@@ -169,6 +168,7 @@ assert(buildRecurrenceRule(endSpec)!.recurrenceEnd!.endDate == parseISO("2028-09
             self.assertEqual(exit.exception.code, 1)
             self.assertIn(expected, stderr.getvalue())
 
+    @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "requires macOS Swift")
     def test_time_alarm_changes_keep_the_location_alarm(self):
         source = (Path(__file__).resolve().parents[1] / "remctl-bridge.swift").read_text()
         source = source.split("// MARK: - Color mapping")[0]

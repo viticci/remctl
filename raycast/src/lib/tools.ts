@@ -1,6 +1,6 @@
 import { Action, type Tool } from "@raycast/api";
 import { describeRecurrence, shownDate, toRemctlDue } from "./dates";
-import { runRemctl, RemctlError } from "./remctl";
+import { errorFrom, RemctlError, runRemctl } from "./remctl";
 import { cachedSnapshot, fetchSnapshot, refreshMenuBar } from "./store";
 import type { Reminder, ReminderList, Snapshot } from "./types";
 
@@ -108,6 +108,6 @@ export async function write(args: string[], input?: string): Promise<unknown> {
 
 export async function read(args: string[]): Promise<unknown> {
   const result = await runRemctl(args);
-  if (result.exitCode !== 0) throw new RemctlError(result.stderr.trim().split("\n").pop() || "RemCTL failed");
+  if (result.exitCode !== 0) throw errorFrom(result);
   return result.json;
 }
