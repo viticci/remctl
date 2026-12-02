@@ -77,21 +77,23 @@ function useStored<T extends Stored>(key: string, fetcher: () => Promise<T>, ena
   current.current = { key, enabled };
 
   const revalidate = useCallback(async () => {
-    if (!current.current.enabled) return;
+    // A read lands only while this hook still shows the same key, enabled.
+    const live = () => current.current.key === key && current.current.enabled;
+    if (!live()) return;
     const started = epoch;
     setIsLoading(true);
     try {
       const fresh = await fetcherRef.current();
-      if (current.current.key !== key) return;
+      if (!live()) return;
       if (stillCurrent(started)) {
         writeCache(key, fresh);
         setData(fresh);
       }
       setError(undefined);
     } catch (caught) {
-      if (current.current.key === key) setError(caught as Error);
+      if (live()) setError(caught as Error);
     } finally {
-      if (current.current.key === key) setIsLoading(false);
+      if (live()) setIsLoading(false);
     }
   }, [key]);
 

@@ -178,7 +178,8 @@ export function RemindersView({
   const smartId = view.startsWith("smart:") ? Number(view.slice(6)) : undefined;
   const listQuery = useListItems(listId, showCompleted);
   const smartQuery = useSmartListItems(smartId);
-  const completedQuery = useCompletedItems(view === "completed" || (view === "all" && showCompleted));
+  const completedShown = view === "completed" || (view === "all" && showCompleted);
+  const completedQuery = useCompletedItems(completedShown);
 
   const items = useMemo(() => {
     if (listId !== undefined) {
@@ -204,8 +205,9 @@ export function RemindersView({
   const ordered = listId !== undefined && !listsById.get(listId)?.isGroup;
   const title = viewTitle(view, snapshot);
   const total = groups.reduce((sum, group) => sum + group.items.length, 0);
-  // Disabled queries never run, so only the active view's reads can fail.
-  const error = listQuery.error ?? smartQuery.error ?? completedQuery.error ?? snapshotError;
+  // Only the queries this view shows can report a failure.
+  const viewError = listId !== undefined ? listQuery.error : smartId !== undefined ? smartQuery.error : undefined;
+  const error = viewError ?? (completedShown ? completedQuery.error : undefined) ?? snapshotError;
   useFailureToast(error, total > 0, "Couldn't refresh reminders");
 
   function neighbors(group: Group, item: Reminder): Neighbors | undefined {

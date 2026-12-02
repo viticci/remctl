@@ -10,7 +10,7 @@ import { showFailure } from "../lib/setup";
 export function useFailureToast(error: Error | undefined, showingRows: boolean, title: string) {
   useEffect(() => {
     if (error && showingRows) void showFailure(title, error);
-  }, [error]);
+  }, [error, showingRows, title]);
 }
 
 export function FailureEmptyView({ error, title, onRetry }: { error: Error; title: string; onRetry: () => void }) {
