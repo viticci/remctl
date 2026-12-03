@@ -2,6 +2,8 @@
 
 Apple Reminders in Raycast, with everything RemCTL can do: sections, synced tags, subtasks, smart lists, list groups, templates, urgent reminders, and a Raycast AI that can use all of it.
 
+[Install RemCTL from the Raycast Store](https://www.raycast.com/viticci/remctl).
+
 ## Setup
 
 This extension works through [RemCTL](https://github.com/viticci/remctl), a free and open-source app for Apple Reminders on the Mac. Install it first:

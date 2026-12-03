@@ -1,10 +1,14 @@
 # RemCTL for Raycast
 
-The Raycast extension in [`raycast/`](../raycast) puts RemCTL in Raycast: views for Today, Upcoming, Flagged, search, and lists, forms for every RemCTL write, a menu bar item, and 27 Raycast AI tools. [`raycast/README.md`](../raycast/README.md) describes the commands. This page covers installing it by hand and how it works.
+The Raycast extension in [`raycast/`](../raycast) puts RemCTL in Raycast: views for Today, Upcoming, Flagged, search, and lists, forms for every RemCTL write, a menu bar item, and 27 Raycast AI tools. [`raycast/README.md`](../raycast/README.md) describes the commands. This page covers installing it, and how it works.
+
+## Install from the Store
+
+Install [RemCTL from the Raycast Store](https://www.raycast.com/viticci/remctl). It needs RemCTL 2.8 or later, installed and set up: `remctl doctor` says it's ready. See [Install](../README.md#install). Raycast updates the Store version on its own.
 
 ## Install from source
 
-Until the extension is in the Raycast Store, or if you want to run your own copy, build it from this repository. You need:
+To run your own copy, or try changes before they reach the Store, build it from this repository. You need:
 
 - RemCTL 2.8 or later, installed and set up: `remctl doctor` says it's ready. See [Install](../README.md#install).
 - [Raycast](https://www.raycast.com).
@@ -25,13 +29,13 @@ npm run dev
 
 **Remove:** uninstall RemCTL in Raycast Settings → Extensions.
 
-**Moving to the Store version:** remove the development copy first, so Raycast doesn't show two sets of RemCTL commands, then install RemCTL from the Store.
+**Moving to the Store version:** remove the development copy first, so Raycast doesn't show two sets of RemCTL commands, then [install RemCTL from the Store](https://www.raycast.com/viticci/remctl).
 
 If RemCTL isn't installed at `~/bin/remctl`, set **RemCTL Path** in the extension's preferences. The commands show a setup screen until RemCTL is found and ready.
 
 ## Publish to the Raycast Store
 
-From `raycast/`, `npm run lint` and `npm run build` must pass. `npm run publish` then opens a pull request against [raycast/extensions](https://github.com/raycast/extensions) as the signed-in GitHub user. Raycast reviews it and publishes the extension when it's merged. Every later release is another `npm run publish`. If someone else changed the extension in that repository, run `npx @raycast/api@latest pull-contributions` first.
+From `raycast/`, `npm run lint` and `npm run build` must pass. `npm run publish` then opens a pull request against [raycast/extensions](https://github.com/raycast/extensions) as the signed-in GitHub user. Raycast reviews it and publishes the extension when it's merged. The first version was merged on 2026-12-03 as [raycast/extensions#34299](https://github.com/raycast/extensions/pull/34299) and is live at [www.raycast.com/viticci/remctl](https://www.raycast.com/viticci/remctl). Every later release is another `npm run publish`. If someone else changed the extension in that repository, run `npx @raycast/api@latest pull-contributions` first.
 
 Store screenshots live in `raycast/metadata/`: 2000 × 1250 PNGs, at most six, with demo data only.
 

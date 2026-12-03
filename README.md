@@ -162,7 +162,7 @@ Open 'Reminders' in the Codex sidebar, or ask Codex to open your Reminders works
 
 ## Use it in Raycast
 
-The [Raycast extension](raycast/README.md) puts Today, Upcoming, Flagged, search, and every list in Raycast, with forms for every RemCTL write, a menu bar item, Quick Add from root search, and Raycast AI tools that ask before each change. It needs RemCTL 2.8 or later. Until it's in the Raycast Store, [install it from source](docs/raycast.md#install-from-source): clone this repo, then run `npm ci && npm run dev` in `raycast/`.
+The [Raycast extension](raycast/README.md) puts Today, Upcoming, Flagged, search, and every list in Raycast, with forms for every RemCTL write, a menu bar item, Quick Add from root search, and Raycast AI tools that ask before each change. It needs RemCTL 2.8 or later. [Install it from the Raycast Store](https://www.raycast.com/viticci/remctl), or [build it from source](docs/raycast.md#install-from-source).
 
 ## Private metadata
 

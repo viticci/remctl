@@ -4,7 +4,7 @@
 
 ### Fixes
 
-- Raycast extension, from the Store review ([raycast/extensions#34299](https://github.com/raycast/extensions/pull/34299)). These changes are only in `raycast/`, which the RemCTL download doesn't include; reinstall the extension from source to get them.
+- The Raycast extension is in the Raycast Store: [www.raycast.com/viticci/remctl](https://www.raycast.com/viticci/remctl). It was approved on 2026-12-03, with these fixes from the Store review ([raycast/extensions#34299](https://github.com/raycast/extensions/pull/34299)). They're only in `raycast/`, which the RemCTL download doesn't include; the Store version already has them.
   - A failed read now shows an error, with Try Again, instead of an empty list.
   - Switching lists while one is loading no longer shows the previous list's reminders.
   - Forms for sections, groups, templates, smart lists, and subtasks stay open with what you typed when a save fails.
@@ -18,7 +18,7 @@
 
 ### New
 
-- A native Raycast extension, in `raycast/`. It has commands for Today, Upcoming, Flagged, search, lists, adding and quick-adding reminders, a menu bar item, Recently Deleted, and templates, and covers every RemCTL write. Raycast AI gets 27 RemCTL tools that ask before every change, and `@` mentions for reminders and lists. Every command reads one shared RemCTL snapshot, so views open from cache and refresh in the background. When RemCTL is missing or not set up, commands open a setup screen with the next step instead of an error. Until it's in the Raycast Store, [install it from source](docs/raycast.md#install-from-source). See `raycast/README.md`.
+- A native Raycast extension, in `raycast/`. It has commands for Today, Upcoming, Flagged, search, lists, adding and quick-adding reminders, a menu bar item, Recently Deleted, and templates, and covers every RemCTL write. Raycast AI gets 27 RemCTL tools that ask before every change, and `@` mentions for reminders and lists. Every command reads one shared RemCTL snapshot, so views open from cache and refresh in the background. When RemCTL is missing or not set up, commands open a setup screen with the next step instead of an error. It's now in the [Raycast Store](https://www.raycast.com/viticci/remctl); you can also [install it from source](docs/raycast.md#install-from-source). See `raycast/README.md`.
 
 ### Fixes
 
