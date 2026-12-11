@@ -1,8 +1,13 @@
 # Changelog
 
-## Unreleased
+## 2.8.1 — 2026-12-11
 
 ### Fixes
+
+- The Capability Host now carries the calendars entitlement (`com.apple.security.personal-information.calendars`), which macOS can require before it shows the Reminders permission prompt. The download's host runs with macOS's hardened runtime, and on some Macs guided setup waited at "Waiting for macOS" while the host never appeared under Reminders in Privacy & Security; the system log said this entitlement was missing. The host, its EventKit helper, and its ReminderKit helper now carry it. Macs that already granted Reminders access weren't affected. Thanks to the reporter of [#92](https://github.com/viticci/remctl/issues/92).
+- RemCTL's bundled Python no longer includes pip. pip 26.2.1 came with its own list of trusted certificate authorities, which still included the compromised eMudhra emSign ECC Root CA G3. RemCTL never uses pip, so the build now removes it, along with the copy of pip that Python keeps for `ensurepip`. Because the protected Python changes, installing this update asks for your administrator password once. Thanks to the reporter of [#91](https://github.com/viticci/remctl/issues/91).
+
+### Raycast
 
 - The Raycast extension is in the Raycast Store: [www.raycast.com/viticci/remctl](https://www.raycast.com/viticci/remctl). It was approved on 2026-12-03, with these fixes from the Store review ([raycast/extensions#34299](https://github.com/raycast/extensions/pull/34299)). They're only in `raycast/`, which the RemCTL download doesn't include; the Store version already has them.
   - A failed read now shows an error, with Try Again, instead of an empty list.
