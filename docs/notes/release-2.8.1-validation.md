@@ -44,3 +44,7 @@ Updating from any earlier download asks for an administrator password once, beca
 ## Coverage limits
 
 No fresh Reminders prompt was shown for the RemCTL Capability Host itself: this Mac's host already has access, and resetting it would remove Federico's grant. The first notarization attempt stopped because a check ran the bundled Python without `-B`, which wrote `.pyc` files into the signed app; the app was rebuilt from the same tree with the same runtime ID before the accepted submission.
+
+## Publication
+
+Published on December 11, 2026. The `v2.8.1` tag points to commit `935cff1`, which adds the release notes and this validation on top of the build commit `ddd5350`; the disk image was built from `ddd5350`. The [public release](https://github.com/viticci/remctl/releases/tag/v2.8.1) is the latest release, not a draft or prerelease. The disk image was downloaded without authentication through the `latest` URL: its bytes, GitHub's asset digest, and SHA-256 (`ffb7d6f2cb9177b77ad25faa3c11341c58b89c3bd03b72f0880232b05bd9e0f9`) match the verified build, its stapled ticket validates, and a quarantined copy passes Gatekeeper as Notarized Developer ID. `scripts/download_release.sh --dry-run` also verified it.
