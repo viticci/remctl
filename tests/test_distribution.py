@@ -136,7 +136,11 @@ class RuntimeArchiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "runtime.tar.gz"
             with tarfile.open(archive, "w:gz") as tar:
-                for name, data in (("python/bin/python3.13", b"\xcf\xfa\xed\xfe binary"), ("python/bin/pip3", b"#!/bin/sh")):
+                for name, data in (("python/bin/python3.13", b"\xcf\xfa\xed\xfe binary"), ("python/bin/pip3", b"#!/bin/sh"),
+                                   ("python/lib/python3.13/site-packages/pip/_vendor/certifi/cacert.pem", b"roots"),
+                                   ("python/lib/python3.13/site-packages/pip-26.2.1.dist-info/METADATA", b"pip"),
+                                   ("python/lib/python3.13/ensurepip/_bundled/pip-26.2.1-py3-none-any.whl", b"wheel"),
+                                   ("python/lib/python3.13/site-packages/README.txt", b"keep")):
                     entry = tarfile.TarInfo(name)
                     entry.size, entry.mode = len(data), 0o755
                     tar.addfile(entry, io.BytesIO(data))
@@ -154,6 +158,9 @@ class RuntimeArchiveTests(unittest.TestCase):
             self.assertEqual(signed, ["python3.13"])
             self.assertEqual(manifests[0], manifests[1])
             self.assertNotIn("bin/pip3", manifests[0])
+            # Neither pip nor ensurepip's wheel ships, with their own CA bundles (#91).
+            self.assertFalse([name for name in manifests[0] if "pip" in name])
+            self.assertIn("lib/python3.13/site-packages/README.txt", manifests[0])
 
     def test_a_build_that_loses_the_cache_race_uses_the_winner(self):
         # Two builds start with an empty cache; the other one publishes first.

@@ -96,7 +96,7 @@ def runtime_archive(architecture: str, cache: Path) -> tuple[Path, dict]:
 
 # Part of the prepared runtime's cache key. Raise it when `prepared_runtime`
 # changes what it does to the interpreter tree.
-RUNTIME_FORMAT = 1
+RUNTIME_FORMAT = 2
 
 
 def prepared_runtime(archive: Path, pin: dict, signing: dict, release: bool, cache: Path) -> Path:
@@ -119,6 +119,14 @@ def prepared_runtime(archive: Path, pin: dict, signing: dict, release: bool, cac
         # shebangs. Ship only the interpreter entry points in this code directory.
         for path in (runtime / "bin").iterdir():
             if path.name not in {"python", "python3", "python3.13"}:
+                path.unlink()
+        # RemCTL never installs packages. pip and ensurepip's pip wheel each
+        # carry their own CA bundle, which goes stale between Python releases (#91).
+        library = runtime / "lib/python3.13"
+        for path in [library / "ensurepip", *(library / "site-packages").glob("pip*")]:
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+            elif path.exists() or path.is_symlink():
                 path.unlink()
         # Sign Mach-O leaves explicitly; --deep is reserved for verification.
         for path in sorted(runtime.rglob("*")):
@@ -242,14 +250,23 @@ def build(output: Path, signing: dict, release: bool, cache: Path, architecture:
         shutil.copy2(ROOT / name, resources / "Distribution" / name)
     (resources / "distribution.json").write_text(json.dumps({"format": 1, "version": info["CFBundleShortVersionString"], "architecture": architecture, "pythonVersion": config["version"], "pythonRuntimeID": runtime_id, "signing": "developer-id" if release else "local", "teamID": "4W35M4UN6R" if release else None}, sort_keys=True) + "\n")
     entitlements = output / "host-entitlements.plist"
+    # The hardened runtime lets macOS show a permission prompt only to code that
+    # carries the matching entitlement. Reminders access is the calendars one;
+    # without it, the prompt never appears (#92). Contacts is addressbook.
+    calendars = {"com.apple.security.personal-information.calendars": True}
     entitlements.write_bytes(plistlib.dumps({
         "com.apple.security.automation.apple-events": True,
-        # The hardened runtime needs this for the optional Contacts lookup.
         "com.apple.security.personal-information.addressbook": True,
+        **calendars,
     }))
-    # The bridge does the Contacts lookup, so it carries the same entitlement.
-    bridge_entitlements = output / "bridge-entitlements.plist"
-    bridge_entitlements.write_bytes(plistlib.dumps({"com.apple.security.personal-information.addressbook": True}))
+    # The bridge asks for Reminders access and does the Contacts lookup; the
+    # private helper reads Reminders through ReminderKit.
+    helper_entitlements = {
+        "remctl-bridge": {"com.apple.security.personal-information.addressbook": True, **calendars},
+        "remctl-private": calendars,
+    }
+    for name, values in helper_entitlements.items():
+        (output / f"{name}-entitlements.plist").write_bytes(plistlib.dumps(values))
     for directory in (helpers, client):
         for path in directory.iterdir():
             if path.is_file():
@@ -257,7 +274,7 @@ def build(output: Path, signing: dict, release: bool, cache: Path, architecture:
                     magic = handle.read(4)
                 if magic in MACH_MAGIC:
                     sign(path, signing, release, executable=True,
-                         entitlements=bridge_entitlements if path.name == "remctl-bridge" else None)
+                         entitlements=output / f"{path.name}-entitlements.plist" if path.name in helper_entitlements else None)
     for name in ("remctl-bridge", "remctl-private"):
         shutil.copy2(helpers / name, client / name)
     run("swiftc", "-target", target, "-O", "-framework", "Foundation", "-framework", "AppKit", "-framework", "CoreServices", "-framework", "EventKit", "-framework", "Security", "-framework", "CryptoKit",
