@@ -11470,7 +11470,7 @@ def cmd_search(a):
                 "nextOffset": next_offset,
             }
             if list_ref:
-                payload["list"] = {"id": list_ref["id"], "title": list_ref["title"]}
+                payload["list"] = {"id": list_ref["id"], "title": list_ref["title"], **list_links(list_ref.get("objectUUID"))}
             print(json.dumps(payload, indent=2))
         else:
             # The bare array stays for existing scripts; stderr says when it is cut short.

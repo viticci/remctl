@@ -96,6 +96,13 @@ class ListLinkFieldTests(unittest.TestCase):
         self.assert_links(remctl.list_group_stub(remctl.q_list_by_pk(db, 2)), "UUID-2")
         self.assert_no_links(remctl.list_group_stub(remctl.q_list_by_pk(db, 1)))
 
+    def test_a_search_page_links_the_list_it_searched(self):
+        with mock.patch.multiple(remctl, q_search=mock.Mock(return_value=[]), q_search_count=mock.Mock(return_value=0),
+                                 preload_extras=mock.Mock(return_value=({}, {})), preload_attachments=mock.Mock(return_value={}),
+                                 preload_indicators=mock.Mock(return_value={})):
+            page = json.loads(run("search", "invoice", "--list", "Work", "--limit", "10", "--json")[1])
+        self.assertEqual(page["list"], {"id": 3, "title": "Work", **links("UUID-3")})
+
     def test_smart_lists_have_no_list_links(self):
         self.assert_no_links(remctl.smart_list_to_dict({
             "Z_PK": 9, "ZNAME": "Flagged", "ZCKIDENTIFIER": "SMART", "ZSMARTLISTTYPE": remctl.CUSTOM_SMART_LIST_TYPE,

@@ -531,7 +531,7 @@ remctl open                    # open the app
 - `deepLink` opens the list in Reminders.
 - `infoLink` opens its List Info sheet, with the list's name, color, and icon.
 
-`lists`, `list-info`, `groups`, `group-info`, and other commands that return a list in JSON include the same two fields. Standard and Groceries lists have them. Groups and smart lists don't, because no working link to them is known. A template keeps its own `deepLink`.
+`lists`, `list-info`, `groups`, `group-info`, and other commands that return a list in JSON include the same two fields. Short confirmations, such as `list-create`'s `status`, `id`, and `name`, don't; pass that `id` to `list-link` or `list-info`. Standard and Groceries lists have them. Groups and smart lists don't, because no working link to them is known. A template keeps its own `deepLink`.
 
 Apple doesn't document these links, so a future update could change them. RemCTL uses the routes Apple's own apps use:
 

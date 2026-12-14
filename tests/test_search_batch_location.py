@@ -190,7 +190,7 @@ class SearchTests(unittest.TestCase):
         code, out, _ = self._search(["story", "--list-id", "3", "--offset", "0", "--json"])
         page = json.loads(out)
         self.assertEqual([item["id"] for item in page["items"]], [4])
-        self.assertEqual(page["list"], {"id": 3, "title": "Work"})
+        self.assertEqual((page["list"]["id"], page["list"]["title"]), (3, "Work"))
 
     def test_leading_dash_query_and_bad_paging_values(self):
         self.assertEqual(parse(["search", "--", "-urgent"]).query, "-urgent")
