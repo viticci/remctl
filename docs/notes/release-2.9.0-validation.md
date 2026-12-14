@@ -12,7 +12,7 @@ RemCTL 2.9.0 adds links to lists: `deepLink` and `infoLink` on every list in JSO
 
 ## Routes on macOS
 
-Checked in Reminders on macOS 27.2 by opening each link and looking at the window:
+Checked in Reminders on macOS 27.2.1 by opening each link and looking at the window:
 
 | Link | Result |
 | --- | --- |
@@ -55,3 +55,7 @@ The runtime ID matches 2.8.1's, so updating from 2.8.1 doesn't ask for an admini
 ## Coverage limits
 
 Opening a list from `deepLink` on an iPhone is left for Federico to confirm. The disk image's own installer wasn't run on this Mac; the same notarized app was installed with `--prebuilt`.
+
+## Publication
+
+Published on December 15, 2026. The `v2.9.0` tag points to commit `6eec4dd`, which adds the release notes and this validation on top of the build commit `c5bd903`; the disk image was built from `c5bd903`. The [public release](https://github.com/viticci/remctl/releases/tag/v2.9.0) is the latest release, not a draft or prerelease. The disk image was downloaded without authentication through the `latest` URL: its bytes, GitHub's asset digest, and SHA-256 (`025dbe6f62d65e2c03fcb31136a7807b291a51a7bd8345f6582de5ac526471ee`) match the verified build, its stapled ticket validates, and a quarantined copy passes Gatekeeper as Notarized Developer ID. `scripts/download_release.sh --dry-run` also verified it.
