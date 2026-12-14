@@ -292,10 +292,12 @@ func findReminder(_ store: EKEventStore, id: String) -> EKReminder {
     return item
 }
 
+/// The bare UUID from a list identifier, a list URL, or RemCTL's deepLink (/contents) and infoLink (/details).
 func normalizedReminderKitListIdentifier(_ raw: String) -> String {
     raw
-        .replacingOccurrences(of: "x-apple-reminderkit://REMCDList/", with: "", options: [.caseInsensitive])
         .trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: "x-apple-reminderkit://REMCDList/", with: "", options: [.caseInsensitive])
+        .replacingOccurrences(of: "/(contents|details)/?$", with: "", options: [.regularExpression, .caseInsensitive])
 }
 
 /// Account IDs survive renaming; display names do not identify a provider.

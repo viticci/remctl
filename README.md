@@ -64,6 +64,7 @@ remctl add "Review PR" -l Work -d "tomorrow 10:00" -p high
 remctl add "Pay rent" -d 2026-06-01 --recurrence monthly
 remctl done 23880 23881           # one id or a batch of up to 50
 remctl info 23880 --json          # everything RemCTL knows about one reminder
+remctl list-link Work             # links that open the list in Reminders
 ```
 
 Every reminder has a stable numeric `id`, and every read command has `--json`. `rctl` and `reminders` work as aliases. The [command guide](docs/commands.md) covers due dates, recurrence, output formats, inline images, and every command.

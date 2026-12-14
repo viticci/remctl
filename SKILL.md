@@ -83,14 +83,14 @@ Upgrades keep the install's signing route: `git pull && ./install.sh --from-sour
 
 ## Rules that always apply
 
-- Use the numeric `id` from JSON for `info`, `edit`, `done`, `undone`, `delete`, `link`, `open`, and `subtasks`. Never pass a UUID from `deepLink`.
+- Use the numeric `id` from JSON for `info`, `edit`, `done`, `undone`, `delete`, `link`, `open`, and `subtasks`. Name a list by its name or numeric `id`. Never pass a UUID from `deepLink` or `infoLink`.
 - Give deterministic due dates: `YYYY-MM-DD` for all-day reminders, `YYYY-MM-DD HH:MM` for timed ones, resolved in the user's time zone. `clear` removes a due date. An unparseable date stops the command before any write and returns `code: "invalid_due_date"` with examples; retry with a corrected value.
 - Destructive commands (`delete`, `list-delete`, `section-delete`, `group-delete`, `smart-list-delete`, `template-delete`) need `--force` with `--json` or without a terminal. Without it, nothing is written and stderr carries `code: "confirmation_required"`. Delete only with user authorization; an explicit deletion request already provides it.
 - Target lists by name or by `--list-id`, never both. Names resolve exact, then case-insensitive, then normalized (`Weekly 513` matches `🗓️ Weekly 513`). If several lists match, the command stops and lists candidate ids; use `--list-id`. Groups are not valid targets for reminder writes.
 - Do not pass `--private` for recurrence, alarms, priority, notes, or ordinary list moves; those are EventKit features. Use `--private` only for the metadata in [Private metadata](#private-metadata), or when the user asks for it.
 - Do not use `--via-eventkit` unless the task explicitly accepts limited data. It returns `eventKitId` values that no numeric-id command accepts, and no sections, tags, or private fields.
 - `search` matches titles, notes, and saved rich links of active reminders, ignoring case and accents; add `--completed` to include completed ones. The MCP tool always returns a page: while `hasMore` is true, call again with `offset` set to `nextOffset`. Scope it with `list` or `list_id`.
-- A successful MCP result over 48 kB is cut to fit and marked `truncated: true`, with `resultBudget.cuts` saying which lists and texts were cut; one that still can't fit returns `result_too_large`. Errors and workspace pages are never cut. Never present a truncated result as complete; follow `nextOffset` on a page, or narrow the request.
+- A successful MCP result over 48 kB is cut to fit. Links on lists go first, and a result that fits without them is complete. Otherwise it is marked `truncated: true`, with `resultBudget.cuts` saying which lists and texts were cut; one that still can't fit returns `result_too_large`. Errors and workspace pages are never cut. Never present a truncated result as complete; follow `nextOffset` on a page, or narrow the request.
 - A write tool that times out returns `code: "timeout"` with `outcome: "unknown"`: the change may already be saved. Read it back with `get_reminder` or `search` before trying again, so you don't create a duplicate.
 - `done`, `undone`, and `delete` (MCP `reminder_ids`) take up to 50 ids. Read `succeeded`, `failed`, and `uncertain`. Never retry an `uncertain` id without `get_reminder` first: completing a repeating reminder advances it one occurrence each time.
 - JSON preserves raw Reminders text. Human output strips control characters and adds marks (`⚑`, `!!!`, `🔗`, `🌄`) that are never in JSON.
@@ -107,12 +107,20 @@ Upgrades keep the install's signing route: `git pull && ./install.sh --from-sour
 | Search | `remctl search "query" [--completed] [--list NAME\|--list-id ID] [--limit N --offset N] --json` | `search` |
 | One list, in Reminders' order | `remctl show Work --json`, `remctl show --list-id 153 --json` | `show_list` |
 | All lists with ids | `remctl lists --json` | `lists` |
-| One list with section ids and sharees | `remctl list-info Work --json` | `get_list` |
+| One list with section ids, sharees, and links | `remctl list-info Work --json` | `get_list` |
+| Links to open a list or a reminder | `remctl list-link Work --json`, `remctl link 23880 --json` | `get_list` or `get_reminder` (`deepLink`) |
 | Check an address for a location alarm | `remctl location-lookup "ADDRESS" --json` | `resolve_location` |
 | One reminder in full | `remctl info 23880 --json` | `get_reminder` |
 | Groups, sections, tags, subtasks, sharees, stats, smart lists, templates | `remctl groups --json`, `sections --json`, `tags --json`, `subtasks ID --json`, `sharees LIST --json`, `stats --json`, `smart-lists --json`, `templates --json`, `template-info NAME --json` | `run` |
 
 Row fields: `id`, `title`, `list`, `completed`, `flagged`, `urgent`, `priority`, `subtaskCount`, `dueDate`, `allDay`, `deepLink`, plus `notes`, `section`, `recurrence`, and `attachments` when present. `info` adds `alarms`, `earlyReminder`, `tags`, `subtasks`, `assignment`, and the rich-link `url`. `dueDate` is the real due date. `displayDate` appears when Reminders shows the reminder at another time, for example because an absolute alarm still points at an old time. Reminders.app lists and labels the reminder at `displayDate`, and `today`, `overdue`, and `upcoming` place it there too. `attachments[].path` is the host-verified file location, or `null` with `resolved: false` for files not downloaded to this Mac; it does not mean your process can open the file.
+
+Lists have `deepLink`, which opens the list in Reminders, and `infoLink`, which opens its List Info sheet (name, color, icon). Both are in `lists`, `get_list`, and every other result that returns a list with its `objectUUID`, for standard and Groceries lists only. Groups and smart lists have neither, so do not build a link for them. `link --list` is different: it returns one link per reminder in the list. Known routes, which Apple does not document, for `x-apple-reminderkit://REMCDList/<objectUUID>`:
+
+- `/contents` opens the list (`deepLink`).
+- `/details` opens List Info (`infoLink`).
+- `/managesharedlist` manages a shared list. RemCTL does not return it.
+- Without a suffix, the link does nothing.
 
 ## Writing
 

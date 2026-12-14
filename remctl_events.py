@@ -203,7 +203,9 @@ def changes(before, after, name, args, observed_at, now):
         basis = item or previous
         if not matches(basis, args, key == "lists"):
             continue
-        changed = [field for field in set(basis) | set(previous or {}) if field not in {"revision", "resourceUri"} and (previous or {}).get(field) != (item or {}).get(field)]
+        # List links only restate objectUUID. A baseline saved before 2.9 has none, which is not a change to the list.
+        ignored = {"revision", "resourceUri"} | ({"deepLink", "infoLink"} if key == "lists" else set())
+        changed = [field for field in set(basis) | set(previous or {}) if field not in ignored and (previous or {}).get(field) != (item or {}).get(field)]
         fire = False
         if name == "list.updated": fire = bool(changed)
         elif name == "reminder.created": fire = previous is None and identifier not in deleted

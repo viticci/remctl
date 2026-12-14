@@ -1739,6 +1739,7 @@ for _name, _title, _command, _properties, _required in [
     ("manage_stats", "Reminder Statistics", "stats", {}, []),
     ("manage_subtasks", "Browse Subtasks", "subtasks", {"id":{"type":"integer","minimum":1}}, ["id"]),
     ("manage_links", "Reminder Links", "link", {"ids":{"type":"string","maxLength":1024}}, ["ids"]),
+    ("manage_list_link", "List Link", "list-link", {"name":{"type":"string","description":"List name","maxLength":4096}}, ["name"]),
 ]:
     ADVANCED[_name] = {"title":_title,"command":_command,"read":True,
         "schema":{"type":"object","properties":_properties,"required":_required,"additionalProperties":False},

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### New
+
+- Lists have links, as reminders already did. `deepLink` opens a list in Reminders, and `infoLink` opens its List Info sheet with the name, color, and icon. Both are in `lists`, `list-info`, `groups`, `group-info`, and every other JSON result that returns a list with its `objectUUID`, including the MCP tools `lists` and `get_list`. Standard and Groceries lists have them; groups and smart lists don't, because no working link to them is known. Apple doesn't document these links. The [Links section](docs/commands.md#links) lists the known ones.
+- `remctl list-link NAME` (or `--list-id ID`) prints a list's two links. It also works through the MCP `run` tool and as a List Link form in the Codex workspace. `remctl link --list` still prints one link for each reminder in the list.
+
+### Changes
+
+- When an MCP result is over the 48 kB limit, RemCTL now leaves out the links on lists before it cuts any rows, so the new fields never cost you a list.
+- The EventKit helper accepts a list link ending in `/contents` or `/details` as a list identifier, as it already did for a link without an ending.
+
 ## 2.8.1 — 2026-12-11
 
 ### Fixes

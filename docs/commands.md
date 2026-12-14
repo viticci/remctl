@@ -31,7 +31,7 @@ remctl subtasks 23880
 remctl sections
 remctl tags
 remctl sharees Shopping       # people you can assign to in a shared list
-remctl list-info Shopping     # one list, its section ids, and its sharees
+remctl list-info Shopping     # one list, its section ids, sharees, and links
 remctl stats
 ```
 
@@ -287,11 +287,11 @@ remctl list-delete "Project Y" --force
 
 `list-pin` and `list-unpin` also accept smart lists by name or `--smart-list-id`. Pinning built-in smart lists works only on macOS versions whose ReminderKit exposes the generic smart-list fetch; other versions fail before saving.
 
-`lists --json` includes `listType`, `isGroup`, `isGroceries`, `color`, `badge`, `pinned`, group `children`, and each child list's `group`.
+`lists --json` includes `listType`, `isGroup`, `isGroceries`, `color`, `badge`, `pinned`, group `children`, and each child list's `group`. Every list that reports an `objectUUID` also has `deepLink` and `infoLink`, described in [Links](#links). Groups don't.
 
 ### List names and ids
 
-A list can be named positionally or with `-l/--list`, or targeted exactly with `--list-id`. Names resolve in three passes: exact, case-insensitive, then normalized (ignoring decorative punctuation and emoji, so `Weekly 513` matches `🗓️ Weekly 513`). If more than one list matches, the command stops and prints the candidate ids. Passing both a name and `--list-id` is an error. This applies to `show`, `search`, `add`, `edit`, `link`, `export`, `list-info`, the `section-*` commands, `list-edit`, `list-pin`, `list-unpin`, `list-rename`, `list-delete`, and the smart-list `--include-list-id` filter.
+A list can be named positionally or with `-l/--list`, or targeted exactly with `--list-id`. Names resolve in three passes: exact, case-insensitive, then normalized (ignoring decorative punctuation and emoji, so `Weekly 513` matches `🗓️ Weekly 513`). If more than one list matches, the command stops and prints the candidate ids. Passing both a name and `--list-id` is an error. This applies to `show`, `search`, `add`, `edit`, `link`, `export`, `list-info`, `list-link`, the `section-*` commands, `list-edit`, `list-pin`, `list-unpin`, `list-rename`, `list-delete`, and the smart-list `--include-list-id` filter.
 
 Write commands that need a real list reject a group and name the child lists you can target instead.
 
@@ -511,9 +511,38 @@ The whole array is validated before the first write. `--dry-run` stops there and
 remctl link 23880              # x-apple-reminderkit deep link
 remctl link -l Shopping        # every active reminder in a list
 remctl link --list-id 153
+remctl list-link Shopping      # the list's own links
+remctl list-link --list-id 153 --json
 remctl open 23880              # open the reminder in Reminders
 remctl open                    # open the app
 ```
+
+`link --list` prints one link for each reminder in the list. `list-link` prints the links of the list itself:
+
+```json
+{
+  "id": 153,
+  "title": "Shopping",
+  "deepLink": "x-apple-reminderkit://REMCDList/07A1B4DD-0000-4000-8000-000000000000/contents",
+  "infoLink": "x-apple-reminderkit://REMCDList/07A1B4DD-0000-4000-8000-000000000000/details"
+}
+```
+
+- `deepLink` opens the list in Reminders.
+- `infoLink` opens its List Info sheet, with the list's name, color, and icon.
+
+`lists`, `list-info`, `groups`, `group-info`, and other commands that return a list in JSON include the same two fields. Standard and Groceries lists have them. Groups and smart lists don't, because no working link to them is known. A template keeps its own `deepLink`.
+
+Apple doesn't document these links, so a future update could change them. RemCTL uses the routes Apple's own apps use:
+
+| Link | What it opens |
+| --- | --- |
+| `x-apple-reminderkit://REMCDReminder/UUID` | The reminder |
+| `x-apple-reminderkit://REMCDList/UUID/contents` | The list. The Shortcuts action Show List uses it. |
+| `x-apple-reminderkit://REMCDList/UUID/details` | The list's List Info sheet |
+| `x-apple-reminderkit://REMCDList/UUID/managesharedlist` | The people in a shared list. Family Sharing uses it. RemCTL doesn't return this link and hasn't tested it. |
+
+`UUID` is the `objectUUID` RemCTL reports. A list link without `/contents` or `/details` does nothing. The links are for opening Reminders: RemCTL commands still take a list's name or numeric `id`.
 
 ## Inline images
 

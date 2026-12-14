@@ -21,7 +21,7 @@ This maps every RemCTL command to where it lives in the [Codex workspace](deskto
 | `--image` and rich links on `add` and `edit` | Drag and drop, the file picker, the inspector gallery and preview, and saving attachments to Downloads (up to 50 MB). New images can be PNG, JPEG, WebP, or HEIC, up to 8 MB each. The inspector's URL field adds a link; the Update Reminder form's `set_url` and `clear_urls` replace or remove them. |
 | `--messaging-contact`, `--clear-messaging-contact` | The Create Reminder and Update Reminder forms. A person's name needs Contacts access, which you allow once with `remctl permissions contacts` in Terminal. |
 | `deleted`, `restore` | Recently Deleted, which restores reminders with their original ids into a list you choose. |
-| `link`, `open` | 'Copy link', 'Open in Reminders', and link forms. |
+| `link`, `list-link`, `open` | 'Copy link', 'Open in Reminders', and the Reminder Links and List Link forms. |
 | `stats` | 'Reminder Statistics' in the command palette. |
 | `export`, `import` | `.remctl`, JSON, and CSV export, plus a `.remctl` viewer and editor with a reviewed import. |
 | `doctor`, `onboard`, `setup`, `permissions` | Diagnostics in settings and the plugin's first-run check. macOS permissions still go through `remctl onboard`, and optional Contacts access through `remctl permissions contacts`. |

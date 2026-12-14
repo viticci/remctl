@@ -1056,6 +1056,19 @@ def list_child_sort_key(row):
     return (-order if order else 0, normalize_list_lookup_name(_row_get(row, "ZNAME")), _row_get(row, "Z_PK"))
 
 
+def list_links(object_uuid):
+    """Links that open a list in Reminders (deepLink) and its List Info sheet (infoLink).
+
+    The routes are undocumented. Only standard and Groceries lists get them:
+    groups, smart lists, and templates have no verified route, and a list URL
+    without a suffix does nothing.
+    """
+    if not object_uuid:
+        return {}
+    base = f"x-apple-reminderkit://REMCDList/{object_uuid}"
+    return {"deepLink": f"{base}/contents", "infoLink": f"{base}/details"}
+
+
 def list_to_dict(row):
     is_group = is_group_list_row(row)
     is_groceries = is_grocery_list_row(row)
@@ -1071,6 +1084,8 @@ def list_to_dict(row):
     object_uuid = _row_value(row, "ZCKIDENTIFIER")
     if object_uuid:
         item["objectUUID"] = object_uuid
+        if not is_group:
+            item.update(list_links(object_uuid))
     parent_id = list_parent_pk(row)
     if parent_id:
         item["parentListId"] = parent_id
@@ -1101,6 +1116,8 @@ def list_group_stub(row):
     object_uuid = _row_value(row, "ZCKIDENTIFIER")
     if object_uuid:
         payload["objectUUID"] = object_uuid
+        if not is_group_list_row(row):
+            payload.update(list_links(object_uuid))
     return payload
 
 
@@ -1201,6 +1218,8 @@ def list_ref_payload(row, *, requested=None, method="exact"):
     grocery = grocery_list_payload(row)
     if grocery and not is_group and (payload["isGroceries"] or any(grocery.values())):
         payload["grocery"] = grocery
+    if not is_group:
+        payload.update(list_links(payload["objectUUID"]))
     return payload
 
 
@@ -9136,6 +9155,7 @@ def group_change_summary(ref, result, *, skipped=False):
     }
     if ref.get("objectUUID"):
         payload["objectUUID"] = ref["objectUUID"]
+        payload.update(list_links(ref["objectUUID"]))
     if skipped:
         payload["skipped"] = True
     if result is not None:
@@ -11848,6 +11868,9 @@ def cmd_list_info(a):
             print(f"  - {safe_display(sharee['name'])}{current} {C.dim('(id: ' + str(sharee['id']) + ')')}")
     else:
         print("Not shared")
+    if payload.get("deepLink"):
+        print(f"Deep link: {C.dim(payload['deepLink'])}")
+        print(f"List Info link: {C.dim(payload['infoLink'])}")
 
 
 def cmd_stats(a):
@@ -11914,6 +11937,27 @@ def cmd_link(a):
         for item in results:
             print(f"{reminder_id_text(item['id'], item.get('_list_name'), db)} {safe_display(item['title'])}")
             print(f"  {C.dim(item['link'])}")
+
+def cmd_list_link(a):
+    """The list's own links. `link --list` prints one link per reminder in the list instead."""
+    db = open_db()
+    list_ref = resolve_required_list_target_or_die(
+        db,
+        name=getattr(a, "name", None),
+        list_id=getattr(a, "list_id", None),
+        json_mode=a.json,
+    )
+    links = list_links(list_ref["objectUUID"])
+    if not links:
+        print(f"Error: Reminders has no stable identifier for list {list_ref['title']!r}, so it has no link.", file=sys.stderr)
+        sys.exit(1)
+    if a.json:
+        print(json.dumps({"id": list_ref["id"], "title": list_ref["title"], **links}, indent=2, ensure_ascii=False))
+        return
+    print(f"{color_list_name(list_ref['title'], db)} {C.dim('(id: ' + str(list_ref['id']) + ')')}")
+    print(f"  Open list: {C.dim(links['deepLink'])}")
+    print(f"  List Info: {C.dim(links['infoLink'])}")
+
 
 def cmd_open(a):
     if hasattr(a, 'id') and a.id:
@@ -12126,6 +12170,7 @@ def cmd_list_create(a):
                 payload["warnings"] = ["list_id_unavailable: the list was created, but its numeric id was not visible yet. Find it with lists."]
             if created_ref is not None:
                 payload["objectUUID"] = created_ref.get("objectUUID")
+                payload.update(list_links(payload["objectUUID"]))
             if group_ref is not None:
                 payload["group"] = {
                     "id": group_ref["id"],
@@ -12780,6 +12825,7 @@ _remctl() {
         'location-lookup:Resolve an address to coordinates for a location alarm'
         'stats:Statistics'
         'link:Get deep links'
+        'list-link:Get the deep links for a list'
         'open:Open in Reminders.app'
         'export:Export reminders'
         'import:Import reminders'
@@ -13070,7 +13116,7 @@ _remctl() {
                 '--json[JSON output]'
             return
             ;;
-        list-info)
+        list-info|list-link)
             _arguments \
                 '--list-id[List by stable numeric ID]:id:' \
                 '--json[JSON output]'
@@ -13283,7 +13329,7 @@ BASH_COMPLETION = '''_remctl() {
     local cur prev commands
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    commands="lists groups group-info group-create group-edit group-delete smart-lists templates template-info show add done undone edit reminder-move delete deleted restore search today upcoming overdue flagged urgent flag unflag tags subtasks info sections section-create section-rename section-delete sharees list-info location-lookup stats link open export import list-symbols list-create smart-list-create smart-list-edit smart-list-delete template-create template-apply template-delete list-edit list-pin list-unpin list-rename list-delete onboard doctor setup permissions completion mcp"
+    commands="lists groups group-info group-create group-edit group-delete smart-lists templates template-info show add done undone edit reminder-move delete deleted restore search today upcoming overdue flagged urgent flag unflag tags subtasks info sections section-create section-rename section-delete sharees list-info location-lookup stats link list-link open export import list-symbols list-create smart-list-create smart-list-edit smart-list-delete template-create template-apply template-delete list-edit list-pin list-unpin list-rename list-delete onboard doctor setup permissions completion mcp"
 
     local cmd="${COMP_WORDS[1]}"
     if [ "$cmd" = "add" ]; then
@@ -13364,7 +13410,7 @@ BASH_COMPLETION = '''_remctl() {
     elif [ "$cmd" = "sharees" ]; then
         COMPREPLY=( $(compgen -W "--list-id --json" -- "$cur") )
         return
-    elif [ "$cmd" = "list-info" ]; then
+    elif [ "$cmd" = "list-info" ] || [ "$cmd" = "list-link" ]; then
         COMPREPLY=( $(compgen -W "--list-id --json" -- "$cur") )
         return
     elif [ "$cmd" = "location-lookup" ]; then
@@ -13458,6 +13504,7 @@ complete -c remctl -n "__fish_use_subcommand" -a list-info -d "Show one list wit
 complete -c remctl -n "__fish_use_subcommand" -a location-lookup -d "Resolve an address to coordinates for a location alarm"
 complete -c remctl -n "__fish_use_subcommand" -a stats -d "Statistics"
 complete -c remctl -n "__fish_use_subcommand" -a link -d "Get deep links"
+complete -c remctl -n "__fish_use_subcommand" -a list-link -d "Get the deep links for a list"
 complete -c remctl -n "__fish_use_subcommand" -a open -d "Open in Reminders.app"
 complete -c remctl -n "__fish_use_subcommand" -a export -d "Export reminders"
 complete -c remctl -n "__fish_use_subcommand" -a import -d "Import reminders"
@@ -13567,8 +13614,8 @@ complete -c remctl -n "__fish_seen_subcommand_from smart-list-delete" -l json -d
 complete -c remctl -n "__fish_seen_subcommand_from templates" -l json -d "JSON output"
 complete -c remctl -n "__fish_seen_subcommand_from sharees" -l list-id -d "Shared list by stable numeric ID" -r
 complete -c remctl -n "__fish_seen_subcommand_from sharees" -l json -d "JSON output"
-complete -c remctl -n "__fish_seen_subcommand_from list-info" -l list-id -d "List by stable numeric ID" -r
-complete -c remctl -n "__fish_seen_subcommand_from list-info" -l json -d "JSON output"
+complete -c remctl -n "__fish_seen_subcommand_from list-info list-link" -l list-id -d "List by stable numeric ID" -r
+complete -c remctl -n "__fish_seen_subcommand_from list-info list-link" -l json -d "JSON output"
 complete -c remctl -n "__fish_seen_subcommand_from location-lookup" -l timeout -d "Seconds to wait for the geocoder" -r
 complete -c remctl -n "__fish_seen_subcommand_from location-lookup" -l json -d "JSON output"
 complete -c remctl -n "__fish_seen_subcommand_from template-info" -l template-id -d "Read by numeric template ID" -r
@@ -15966,11 +16013,34 @@ def build_parser():
 
     c = sub.add_parser("stats", help="Statistics"); js(c)
 
-    c = sub.add_parser("link", help="Get deep link(s) for reminders")
+    c = sub.add_parser(
+        "link",
+        help="Get deep link(s) for reminders",
+        description="Print links that open reminders in Reminders. For a link to a list itself, use list-link.",
+    )
     c.add_argument("ids", type=int, nargs="*", help="Reminder IDs")
     c.add_argument("-l", "--list", help="Get links for all active reminders in a list")
     c.add_argument("--list-id", type=int, help="Get links for all active reminders in a list by stable numeric ID")
     c.add_argument("--completed", action="store_true"); js(c)
+
+    c = sub.add_parser(
+        "list-link",
+        help="Get the deep links for a list",
+        description=(
+            "Print two links for a list: deepLink opens it in Reminders, and infoLink opens its List Info sheet "
+            "(name, color, and icon). lists and list-info return the same two fields in JSON. Groups, smart lists, "
+            "and templates have no list link. For links to the reminders in a list, use link --list."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  remctl list-link Work\n"
+            "  remctl list-link --list-id 153 --json"
+        ),
+        formatter_class=HelpFormatter,
+    )
+    c.add_argument("name", nargs="?", help="List name")
+    c.add_argument("--list-id", type=int, help="List numeric ID")
+    js(c)
 
     c = sub.add_parser("open", help="Open reminder in Reminders.app (or just open the app)")
     c.add_argument("id", type=int, nargs="?", default=None, help="Reminder ID (opens specific reminder via deep link)")
@@ -16563,6 +16633,7 @@ def main():
         "location-lookup": cmd_location_lookup,
         "stats": cmd_stats,
         "link": cmd_link,
+        "list-link": cmd_list_link,
         "open": cmd_open,
         "flag": cmd_flag,
         "unflag": cmd_unflag,

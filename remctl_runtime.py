@@ -54,6 +54,7 @@ HOSTED_COMMANDS = frozenset(
         "list-delete",
         "list-edit",
         "list-info",
+        "list-link",
         "list-pin",
         "list-rename",
         "list-unpin",
