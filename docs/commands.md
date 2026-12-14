@@ -542,7 +542,7 @@ Apple doesn't document these links, so a future update could change them. RemCTL
 | `x-apple-reminderkit://REMCDList/UUID/details` | The list's List Info sheet |
 | `x-apple-reminderkit://REMCDList/UUID/managesharedlist` | The people in a shared list. Family Sharing uses it. RemCTL doesn't return this link and hasn't tested it. |
 
-`UUID` is the `objectUUID` RemCTL reports. A list link without `/contents` or `/details` does nothing. The links are for opening Reminders: RemCTL commands still take a list's name or numeric `id`.
+`UUID` is the `objectUUID` RemCTL reports. A list link without `/contents` or `/details` does nothing. A link to a list created a second ago can do nothing too, until Reminders has loaded the list. The links are for opening Reminders: RemCTL commands still take a list's name or numeric `id`.
 
 ## Inline images
 
