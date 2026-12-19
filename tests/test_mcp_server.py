@@ -472,6 +472,15 @@ class LegacyProtocolTests(unittest.TestCase):
                 self.assertIn(remctl_mcp.UI_EXTENSION_ID, result["capabilities"]["extensions"])
                 self.assertNotIn("resultType", result)
 
+    def test_initialize_sends_icons_only_to_versions_that_define_them(self):
+        # Icons joined MCP in 2025-11-25; older SDKs reject the whole reply when it has them.
+        icon = {"src": "data:image/png;base64,AA==", "mimeType": "image/png", "sizes": ["64x64"]}
+        config = remctl_mcp.ServerConfig(version="2.0.0-test", executor=FakeExecutor(), icons=[icon])
+        for requested, sent in (("2025-11-25", True), ("2025-06-18", False), ("2024-11-05", False)):
+            with self.subTest(requested=requested):
+                result = request(remctl_mcp.MCPServer(config), "initialize", {"protocolVersion": requested, "capabilities": {}})["result"]
+                self.assertEqual("icons" in result["serverInfo"], sent)
+
     def test_legacy_results_omit_modern_fields(self):
         server, _ = make_server()
         request(server, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}})
@@ -796,7 +805,7 @@ class RegistrationTests(unittest.TestCase):
         self.assertTrue(os.path.isabs(command))
         self.assertEqual(command, remctl_mcp.stable_interpreter())
         self.assertIsNone(remctl_mcp.interpreter_problem(command))
-        self.assertEqual(args, ["/Users/x/bin/remctl", "mcp"])
+        self.assertEqual(args, ["/Users/x/bin/remctl", "mcp", "serve"])
 
     @staticmethod
     def _homebrew_python(root):
@@ -865,6 +874,11 @@ class RegistrationTests(unittest.TestCase):
             self.assertEqual(status["claude-desktop"]["staleReason"], "interpreter_missing")
             moved = {entry["client"]: entry for entry in remctl_mcp.registration_status(Path("/Users/y/bin/remctl"), claude_config=claude, codex_config=codex, desktop_config=desktop)}
             self.assertEqual({entry["staleReason"] for entry in moved.values()}, {"different_cli"})
+            # Apps connected before `mcp serve` became the written form run plain `remctl mcp`, which still serves.
+            self.assertEqual(args[-2:], ["mcp", "serve"])
+            claude.write_text(json.dumps({"mcpServers": {"remctl": {"command": str(root / "bin" / "python3"), "args": [str(cli), "mcp"]}}}), encoding="utf-8")
+            legacy = {entry["client"]: entry for entry in remctl_mcp.registration_status(cli, claude_config=claude, codex_config=codex, desktop_config=desktop)}
+            self.assertTrue(legacy["claude-code"]["current"])
 
     def _portable_home(self, tmp):
         """A home folder with RemCTL's client and the ~/bin/remctl link into it."""
@@ -926,7 +940,7 @@ class RegistrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": os.path.realpath(tmp)}), \
              mock.patch.object(remctl_mcp.shutil, "which", side_effect=lambda name: "/opt/claude" if name == "claude" else None):
             root, client = self._portable_home(tmp)
-            portable = ["/bin/sh", "-c", 'PATH="$HOME/bin:$HOME/.local/bin:$PATH" exec remctl mcp']
+            portable = ["/bin/sh", "-c", 'PATH="$HOME/bin:$HOME/.local/bin:$PATH" exec remctl mcp serve']
             remctl_mcp.install_claude_code(client, scope="project", public_cli=root / "bin" / "remctl", runner=runner)
             self.assertEqual(calls[-1][calls[-1].index("--") + 1:], portable)
             self.assertNotIn(str(root), " ".join(calls[-1]))
@@ -938,7 +952,7 @@ class RegistrationTests(unittest.TestCase):
             self.assertIn(f"args = {json.dumps(portable[1:])}", snippets["project-toml"])
             # A commands folder outside the two documented ones is added, so it still works for its owner.
             self.assertEqual(remctl_mcp.project_server_command(Path("/opt/remctl/bin/remctl"))[1][1],
-                             'PATH="$HOME/bin:$HOME/.local/bin:/opt/remctl/bin:$PATH" exec remctl mcp')
+                             'PATH="$HOME/bin:$HOME/.local/bin:/opt/remctl/bin:$PATH" exec remctl mcp serve')
 
     def test_registration_through_the_bin_link_stays_current_after_the_272_to_273_move(self):
         # 2.7.3 moved the CLI into a private folder and left ~/bin/remctl as a link
@@ -1344,7 +1358,7 @@ class CliIntegrationTests(unittest.TestCase):
             self.assertEqual(
                 self.remctl.tailscale_state_text({**serving, "agentInterpreterProblem": "interpreter_versioned"}),
                 "serving at https://mac.example.ts.net/remctl, but the service starts a versioned Homebrew Python "
-                "that `brew upgrade` deletes; rerun `remctl mcp install --client tailscale`",
+                "that `brew upgrade` deletes; rerun `remctl mcp install tailscale`",
             )
 
     def test_status_reports_a_connected_app_whose_cli_is_not_on_path(self):
@@ -1457,7 +1471,7 @@ class CliIntegrationTests(unittest.TestCase):
                 with mock.patch.object(sys, "stdout", out):
                     self.remctl.cmd_mcp(SimpleNamespace(mcp_action="status", json=True))
                 overview = json.loads(out.getvalue())
-                self.assertEqual(overview["server"]["command"][1:], [str(self.remctl.mcp_cli_path()), "mcp"])
+                self.assertEqual(overview["server"]["command"][1:], [str(self.remctl.mcp_cli_path()), "mcp", "serve"])
                 self.assertFalse(any(client["configured"] for client in overview["clients"]))
                 out = io.StringIO()
                 with mock.patch.object(sys, "stdout", out):
@@ -1469,6 +1483,20 @@ class CliIntegrationTests(unittest.TestCase):
                 payload = json.loads(out.getvalue())
                 self.assertTrue(payload["ok"])
                 self.assertIn("toml", payload["results"][0]["snippets"])
+
+    def test_mcp_install_and_uninstall_take_app_names(self):
+        # The form NotesCTL, MailCTL, and PhotoCTL document. --client and remove keep working.
+        parser, calls = self.remctl.build_parser()[0], []
+        install = lambda client, *_, **__: calls.append(("install", client)) or {"client": client, "ok": True}
+        remove = lambda client, **__: calls.append(("uninstall", client)) or {"client": client, "ok": True}
+        with mock.patch.object(self.remctl, "mcp_install_client", side_effect=install), \
+             mock.patch.object(self.remctl, "mcp_remove_client", side_effect=remove), \
+             mock.patch.object(sys, "stdout", io.StringIO()):
+            for argv in (["mcp", "install", "codex", "claude-code", "--json"], ["mcp", "install", "--client", "codex", "--json"],
+                         ["mcp", "uninstall", "codex", "--json"], ["mcp", "remove", "--client", "codex", "--json"]):
+                self.remctl.cmd_mcp(parser.parse_args(argv))
+        self.assertEqual(calls, [("install", "codex"), ("install", "claude-code"), ("install", "codex"),
+                                 ("uninstall", "codex"), ("uninstall", "codex")])
 
     def test_cmd_mcp_bundle_writes_to_the_requested_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1836,7 +1864,8 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
         plist = remctl_mcp.http_agent_plist(Path("/Users/x/bin/remctl"))
         command, args = remctl_mcp.server_command(Path("/Users/x/bin/remctl"))
         self.assertEqual(plist["Label"], remctl_mcp.HTTP_AGENT_LABEL)
-        self.assertEqual(plist["ProgramArguments"], [command, *args, "serve", "--http"])
+        self.assertEqual(plist["ProgramArguments"], [command, *args, "--http"])
+        self.assertEqual(args[-2:], ["mcp", "serve"])
         self.assertTrue(plist["KeepAlive"])
         config = {"port": 7362, "token": "secret-token-value", "tailscale": {"hostname": "mac.example.ts.net", "path": "/remctl"}}
         self.assertEqual(remctl_mcp.tailscale_url(config), "https://mac.example.ts.net/remctl")
@@ -1966,7 +1995,7 @@ class OnboardingFlowTests(unittest.TestCase):
         self.assertIn("Done.", output)
 
     def test_mcp_install_prints_the_tailscale_result(self):
-        # `remctl mcp install --client tailscale` reports through print_mcp_result, not the onboarding flow.
+        # `remctl mcp install tailscale` reports through print_mcp_result, not the onboarding flow.
         config = {"port": 7362, "token": "TOKEN", "tailscale": {"hostname": "mac.example.ts.net"}}
         result = {"client": "tailscale", "ok": True, "url": "https://mac.example.ts.net/remctl", "port": 7362,
                   "health": {"ok": True}, "snippets": remctl_mcp.remote_snippets(config)}
@@ -1982,8 +2011,8 @@ class OnboardingFlowTests(unittest.TestCase):
         tailscale = {"installed": True, "running": True, "hostname": "mac.example.ts.net", "https": True, "configured": False}
         output, installs = self._run(answers=["n", "n"], tailscale=tailscale, clients=clients)
         self.assertEqual(installs, [])
-        self.assertIn("Skipped Codex. Later: remctl mcp install --client codex", output)
-        self.assertIn("Skipped. Later: remctl mcp install --client tailscale", output)
+        self.assertIn("Skipped Codex. Later: remctl mcp install codex", output)
+        self.assertIn("Skipped. Later: remctl mcp install tailscale", output)
         output, installs = self._run(answers=[], tailscale=tailscale, clients=clients, interactive=False)
         self.assertEqual(installs, [])
         self.assertIn("○ Codex: not connected", output)

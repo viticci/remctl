@@ -5977,7 +5977,7 @@ class CliTests(unittest.TestCase):
             by_name["mcp_tailscale"]["detail"],
             "Tailnet endpoint service starts a versioned Homebrew Python that `brew upgrade` deletes",
         )
-        self.assertIn("remctl mcp install --client tailscale", by_name["mcp_tailscale"]["fix"])
+        self.assertIn("remctl mcp install tailscale", by_name["mcp_tailscale"]["fix"])
 
     def test_gather_doctor_checks_still_fails_when_a_permission_is_refused(self):
         status = self._warming_host_status(reminders="denied", automation="denied")

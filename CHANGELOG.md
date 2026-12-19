@@ -1,5 +1,29 @@
 # Changelog
 
+## Unreleased
+
+### Icon
+
+- A new RemCTL icon: three reminders in pixel art, matching NotesCTL, MailCTL, and PhotoCTL. It replaces the smiling checkbox in the Capability Host, the permissions window, the MCP server, the Codex and Claude Code plugins, the Codex workspace, and the Raycast extension. `assets/remctl.icns` now has every size up to 1024 px, so the Dock icon is sharp on Retina displays.
+
+### MCP
+
+- The MCP commands match NotesCTL, MailCTL, and PhotoCTL. `remctl mcp install` takes app names directly, as in `remctl mcp install codex claude-code`, and `remctl mcp uninstall` disconnects them; `--client` and `remove` still work. Apps are now connected with `remctl mcp serve`. Plain `remctl mcp` still serves when an app launches it, so existing connections keep working, and in Terminal it shows connection status.
+- Apps built on an MCP library older than the 2025-11-25 revision can connect again. RemCTL sent its icon to every app, and those libraries rejected the reply and listed no tools. It now sends the icon only to apps that speak 2025-11-25 or later.
+
+### Codex plugin
+
+- Codex no longer opens a new Reminders tab each time you ask to see reminders. It replies with a workspace link instead, and a link switches the open workspace to that page rather than opening another tab. The agent had no way to close the tabs it opened. Thanks to the reporter of [#93](https://github.com/viticci/remctl/issues/93).
+- Lists and smart lists have workspace links, as reminders already did: **Copy list link** on their menus, and **Copy link to this view** in the command palette. Links can also open Scheduled, Flagged, All, Completed, Assigned to Me, Urgent, Overdue, and Recently Deleted.
+- The workspace page's title names the view it shows.
+- **Comment…** on a reminder's menu uses Codex's annotations: point at the reminder, write a comment, and Codex gets it with a screenshot and the reminder's ID.
+- An open workspace gives Codex four WebMCP tools, from the chat box on the Reminders page: read what the page shows, switch views, change the layout, and select reminders. They change only what you see, and reminder text they return is marked as untrusted.
+- A workspace link opens its page even when the workspace wasn't open yet. Before, the page could land on Today instead.
+- A theme or window change no longer sends the workspace back to the page a link opened.
+- After an update, opening Reminders from the sidebar no longer shows "Couldn't display Reminders" until you restart Codex. A running Codex can keep asking for the previous build's page, and the new server now answers with its own.
+- Codex chats now get RemCTL's tools. Codex hides a plugin's tools once they pass a size limit it shares with other plugins such as NotesCTL, so chats often had none, and the agent guessed list IDs from memory. In Codex the server now sends one short sentence of instructions and leaves the rest to the plugin's skill, and the longest tool descriptions are shorter. Together the tools take about half the space they did.
+- Updated `@openai/mcp-extensions` to 0.3.0.
+
 ## 2.9.0 — 2026-12-15
 
 ### New

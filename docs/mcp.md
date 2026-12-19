@@ -1,16 +1,16 @@
 # MCP Server
 
-MCP (Model Context Protocol) is the open protocol AI apps use to discover and call tools. RemCTL ships a local MCP server, `remctl mcp`. With it connected, an AI app gets typed reminder tools instead of a command line to learn, and hosts that support MCP Apps show results as an interactive reminders widget.
+MCP (Model Context Protocol) is the open protocol AI apps use to discover and call tools. RemCTL ships a local MCP server, `remctl mcp serve`. With it connected, an AI app gets typed reminder tools instead of a command line to learn, and hosts that support MCP Apps show results as an interactive reminders widget.
 
 The server uses only Python's standard library. Every tool runs the installed `remctl` command with `--json`. The signed Capability Host keeps owning the macOS permissions, so the AI app needs no grants of its own.
 
 ```text
-AI app  ->  remctl mcp  ->  remctl <command> --json  ->  Capability Host  ->  Reminders
+AI app  ->  remctl mcp serve  ->  remctl <command> --json  ->  Capability Host  ->  Reminders
 ```
 
 Two transports:
 
-- **stdio.** The app launches `remctl mcp` as a child process. This is what Claude Code, Codex, Claude Desktop, and the [Codex plugin](desktop-plugin.md) use on this Mac.
+- **stdio.** The app launches `remctl mcp serve` as a child process. This is what Claude Code, Codex, Claude Desktop, and the [Codex plugin](desktop-plugin.md) use on this Mac.
 - **Streamable HTTP over Tailscale.** A small HTTPS endpoint, reachable only from devices on your Tailscale network, for Claude Code, Codex, and other clients on your other devices.
 
 ## Connect an app on this Mac
@@ -19,11 +19,11 @@ Two transports:
 
 ```bash
 remctl mcp install                          # every app found on this Mac
-remctl mcp install --client claude-code
-remctl mcp install --client codex
-remctl mcp install --client claude-desktop
+remctl mcp install claude-code
+remctl mcp install codex
+remctl mcp install claude-desktop
 remctl mcp status
-remctl mcp remove --client codex
+remctl mcp uninstall codex
 ```
 
 | Client | What `remctl mcp install` does | Afterwards |
@@ -34,7 +34,7 @@ remctl mcp remove --client codex
 | Hermes Agent | Nothing automatic. `remctl mcp config --format hermes` prints the `mcp_servers` entry for `~/.hermes/config.yaml`. | Paste it, then start a new Hermes session. See [hermes.md](hermes.md). |
 | Other clients | `remctl mcp config` prints JSON, TOML, YAML, and shell snippets. | Paste into the client's MCP settings. |
 
-To connect Claude Code to one project only, run `remctl mcp install --client claude-code --scope project` (writes the project's shared `.mcp.json`) or `--scope local` (just you) in the project's folder. Codex has no project command; paste the output of `remctl mcp config --format project-toml` into the project's `.codex/config.toml`. A project's files are shared, so both leave out your home folder and RemCTL's Python: `"command": "/bin/sh", "args": ["-c", "PATH=\"$HOME/bin:$HOME/.local/bin:$PATH\" exec remctl mcp"]`. That works for anyone who installed RemCTL in either commands folder the installer offers, `~/bin` or `~/.local/bin`; a folder of your own is added to the list. Those folders come before the rest of `PATH`, as in the RemCTL plugin, so an unrelated `remctl` command, such as Homebrew's Kerberos client, can't start instead. Doctor reads a `sh -c` command the way the shell runs it, and also accepts `${HOME}/bin/remctl` in a `.mcp.json`, which Claude Code expands itself (Codex doesn't). `remctl mcp status` and `doctor` count these connections: they read the `.mcp.json` of each project Claude Code lists in `~/.claude.json` and the `.codex/config.toml` of each project in Codex's `config.toml`, and show the project, as in `Claude Code (project: /path/to/project)`.
+To connect Claude Code to one project only, run `remctl mcp install claude-code --scope project` (writes the project's shared `.mcp.json`) or `--scope local` (just you) in the project's folder. Codex has no project command; paste the output of `remctl mcp config --format project-toml` into the project's `.codex/config.toml`. A project's files are shared, so both leave out your home folder and RemCTL's Python: `"command": "/bin/sh", "args": ["-c", "PATH=\"$HOME/bin:$HOME/.local/bin:$PATH\" exec remctl mcp serve"]`. That works for anyone who installed RemCTL in either commands folder the installer offers, `~/bin` or `~/.local/bin`; a folder of your own is added to the list. Those folders come before the rest of `PATH`, as in the RemCTL plugin, so an unrelated `remctl` command, such as Homebrew's Kerberos client, can't start instead. Doctor reads a `sh -c` command the way the shell runs it, and also accepts `${HOME}/bin/remctl` in a `.mcp.json`, which Claude Code expands itself (Codex doesn't). `remctl mcp status` and `doctor` count these connections: they read the `.mcp.json` of each project Claude Code lists in `~/.claude.json` and the `.codex/config.toml` of each project in Codex's `config.toml`, and show the project, as in `Claude Code (project: /path/to/project)`.
 
 The user-wide and local launch command uses an absolute Python path so GUI apps with a minimal `PATH` can start the server. For a normal install, that's RemCTL's protected Python, `/Library/RemCTL/Python/<content-id>/bin/python3.13`. `remctl mcp config --format command` shows the exact command. (Maintainer installs that use a Homebrew Python get the formula's stable `opt` path, not the versioned `Cellar` folder that `brew upgrade` deletes.)
 
@@ -55,7 +55,7 @@ Tailscale is a private network between your devices. If it is installed on the M
 `remctl onboard` offers this step when Tailscale is detected. To run it directly:
 
 ```bash
-remctl mcp install --client tailscale
+remctl mcp install tailscale
 ```
 
 This does three things:
@@ -128,7 +128,7 @@ Manage the endpoint:
 remctl mcp status                     # URL, service state, serve mount, health
 remctl mcp token                      # print the token (sensitive)
 remctl mcp token --rotate             # new token; save it on each device again
-remctl mcp remove --client tailscale  # stop serving; the token file stays for later
+remctl mcp uninstall tailscale  # stop serving; the token file stays for later
 ```
 
 `remctl doctor` reports the endpoint under `mcp_clients` and warns (`mcp_tailscale`) when it is configured but not serving, or when its service starts a Python that's missing or that `brew upgrade` will remove.
@@ -233,12 +233,14 @@ Linkage follows the extension's capability rule. A client that advertises `exten
 
 ## Codex plugin mode
 
-The [Codex plugin](desktop-plugin.md) starts the same server with `REMCTL_PLUGIN=1`. In that mode, the server adds 49 tools to the standard 21, for 70 in total, and replaces the reminders widget with the workspace (`ui://remctl/workspace-<hash>.html`) and its settings. Only `open_workspace` is visible to the model; the other plugin tools are called by the workspace itself:
+The [Codex plugin](desktop-plugin.md) starts the same server with `REMCTL_PLUGIN=1`. In that mode, the server adds 49 tools to the standard 21, for 70 in total, and replaces the reminders widget with the workspace (`ui://remctl/workspace-<hash>.html`) and its settings. None of them is visible to the model, because a model call to a tool with a UI opens a Codex tab the agent can't close ([#93](https://github.com/viticci/remctl/issues/93)). The sidebar opens `open_workspace`, the model links to it (see [workspace links](desktop-plugin.md#workspace-links)), and the workspace calls the rest itself:
 
 - Workspace: `open_workspace`, `open_selection`, `open_remctl_file`, `workspace_query`, `workspace_detail`, `search_mentions`, `read_settings`, `update_settings`, `read_sidebar_order`, `update_sidebar_order`, `workspace_mutate`, `workspace_catalog`, `export_remctl_file`, `review_import`, `import_remctl_file`, `workspace_attach_image`, `choose_reminder_details`, `event_activity`, `preview_smart_filter`, `export_attachment`.
 - `manage_*` wrappers for groups, sections, sharees, tags, templates, smart lists, moves, pins, list deletion and renaming, stats, subtasks, and links to reminders and lists.
 
-The plugin always launches `$HOME/bin/remctl mcp`. See [custom install locations](desktop-plugin.md#custom-install-locations) if RemCTL lives elsewhere.
+In plugin mode the server instructions are one short sentence that points to the plugin's reminders skill. Codex copies the instructions into every tool it shows the agent, and it hides tools from plugins in this format once they pass 8,000 bytes each or 64,000 bytes shared with other such plugins, such as NotesCTL. Codex also drops every parameter description from a tool whose parameters pass 5,000 bytes, as `update_reminder`'s do, so that tool's own description lists what needs `private`. A test keeps the 21 standard tools under 28,500 bytes; it counts higher than Codex does.
+
+The plugin always launches `$HOME/bin/remctl mcp serve`. See [custom install locations](desktop-plugin.md#custom-install-locations) if RemCTL lives elsewhere.
 
 ## Protocol
 
@@ -262,10 +264,11 @@ Commands:
 
 | Command | Purpose |
 | --- | --- |
-| `remctl mcp` or `remctl mcp serve` | Run the stdio server (what apps launch) |
+| `remctl mcp serve` | Run the stdio server (what apps launch) |
+| `remctl mcp` | In Terminal, the same as `status`. Launched by an app, it serves, so older configs that name plain `remctl mcp` keep working |
 | `remctl mcp serve --http [--port N]` | Run the HTTP endpoint on loopback (what the LaunchAgent runs) |
-| `remctl mcp install [--client …]` | Connect apps; `tailscale` only when named |
-| `remctl mcp remove [--client …]` | Disconnect apps or stop the tailnet endpoint |
+| `remctl mcp install [CLIENT …]` | Connect apps; `tailscale` only when named |
+| `remctl mcp uninstall [CLIENT …]` (or `remove`) | Disconnect apps or stop the tailnet endpoint |
 | `remctl mcp status` | Which apps are connected, and the endpoint state |
 | `remctl mcp config [--format …]` | Snippets: `command`, `json`, `toml`, `claude-code`, `codex`, `hermes`, `tailscale` |
 | `remctl mcp token [--rotate]` | Print or rotate the endpoint token |
@@ -287,11 +290,11 @@ Set `REMCTL_MCP_DEBUG=1` in the client's environment for a per-request trace on 
 ## Troubleshooting
 
 - **`claude mcp list` says Failed to connect.** Run `remctl mcp config --format command` and execute that command in a terminal. It should wait silently; press Control-D to exit. A traceback means the CLI itself is broken: run `remctl doctor`.
-- **Tools work in Claude Code but Claude Desktop shows nothing.** Quit and reopen Claude Desktop after `remctl mcp install --client claude-desktop`, or install the `.mcpb` bundle.
+- **Tools work in Claude Code but Claude Desktop shows nothing.** Quit and reopen Claude Desktop after `remctl mcp install claude-desktop`, or install the `.mcpb` bundle.
 - **`doctor` says the connection points at a different path.** RemCTL moved, for example to a new `PREFIX`. Run `remctl mcp install` again.
-- **`doctor` says a connection starts a missing or versioned Python.** The app was registered with a Python path that no longer exists, or with a versioned Homebrew path that `brew upgrade` will remove. Run `remctl mcp install` again. For the tailnet service, run `remctl mcp install --client tailscale`.
+- **`doctor` says a connection starts a missing or versioned Python.** The app was registered with a Python path that no longer exists, or with a versioned Homebrew path that `brew upgrade` will remove. Run `remctl mcp install` again. For the tailnet service, run `remctl mcp install tailscale`.
 - **`doctor` names a file to update.** The stale connection lives in one project, and a plain `remctl mcp install` would add a user-wide one instead of fixing it. Update the `remctl` entry in that file; `remctl mcp config --format project-json` (or `project-toml` for Codex) prints one that works for everyone who opens the project.
 - **A tool reports that the Capability Host is unavailable.** Call the `doctor` tool or run `remctl doctor` and follow its fix text. The MCP server never bypasses the host.
-- **The tailnet endpoint is configured but not serving.** `remctl mcp status` shows which part is down. `remctl mcp install --client tailscale` repairs the service and the serve mount. `tailscale serve status` lists the mounts.
+- **The tailnet endpoint is configured but not serving.** `remctl mcp status` shows which part is down. `remctl mcp install tailscale` repairs the service and the serve mount. `tailscale serve status` lists the mounts.
 - **Another device gets 401.** Its saved token differs from the Mac's, usually after a rotation. Print the token with `remctl mcp token` and save it again on that device with `security add-generic-password -U -a remctl -s remctl-mcp-token -w`.
 - **An app says its header helper failed.** The Keychain item is missing on that device. `security find-generic-password -s remctl-mcp-token` checks for it; save the token as in step 1.

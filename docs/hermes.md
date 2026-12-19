@@ -8,7 +8,7 @@ Hermes bundles a skill named `apple-reminders`. That skill runs [`remindctl`](ht
 
 | | RemCTL | remindctl |
 | --- | --- | --- |
-| How Hermes uses it | MCP server: `remctl mcp` gives Hermes typed tools | A skill that tells the model which shell commands to run |
+| How Hermes uses it | MCP server: `remctl mcp serve` gives Hermes typed tools | A skill that tells the model which shell commands to run |
 | Reminder ids | Stable numeric ids from Reminders' database | Row numbers from the last listing, or EventKit id prefixes |
 | Permissions | Held by one signed app, RemCTL Capability Host. Hermes, Terminal, and Python get none. | Granted to whatever app runs `remindctl`, usually the terminal |
 | Reads | Reminders' local database: sections, subtasks, tags, rich links, attachments, Early Reminders, display dates | Public EventKit only |
@@ -31,7 +31,7 @@ Hermes bundles a skill named `apple-reminders`. That skill runs [`remindctl`](ht
    mcp_servers:
      remctl:
        command: "/Library/RemCTL/Python/<content-id>/bin/python3.13"
-       args: ["/Users/you/bin/remctl", "mcp"]
+       args: ["/Users/you/bin/remctl", "mcp", "serve"]
        timeout: 300  # RemCTL's batch tools allow up to 300 seconds
    ```
 
@@ -49,7 +49,7 @@ Optional settings in the same block:
 
 ## Permissions
 
-RemCTL Capability Host holds Full Disk Access, Reminders, and Automation. Hermes starts `remctl mcp`, and every tool call runs inside the host. Do not grant Reminders, Full Disk Access, or Automation to Hermes, Terminal, or Python. If a tool reports that the host is unavailable, call the `doctor` tool and follow its fix text.
+RemCTL Capability Host holds Full Disk Access, Reminders, and Automation. Hermes starts `remctl mcp serve`, and every tool call runs inside the host. Do not grant Reminders, Full Disk Access, or Automation to Hermes, Terminal, or Python. If a tool reports that the host is unavailable, call the `doctor` tool and follow its fix text.
 
 ## Using both
 
@@ -59,7 +59,7 @@ The bundled skill also says to put project task management in GitHub Issues or N
 
 ## Other devices
 
-Hermes on another machine in your tailnet can use the HTTP endpoint instead. Run `remctl mcp install --client tailscale` on the Mac, then save the token in the other machine's Keychain as described in [mcp.md](mcp.md#1-save-the-token-on-the-other-mac).
+Hermes on another machine in your tailnet can use the HTTP endpoint instead. Run `remctl mcp install tailscale` on the Mac, then save the token in the other machine's Keychain as described in [mcp.md](mcp.md#1-save-the-token-on-the-other-mac).
 
 Hermes fills `${REMCTL_MCP_TOKEN}` from its `secrets.command` helper, which reads the token from the Keychain when Hermes starts. `remctl mcp config --format tailscale` prints this block with your Mac's URL:
 

@@ -75,12 +75,12 @@ RemCTL includes an MCP server (MCP, or Model Context Protocol, is the standard A
 
 ```bash
 remctl mcp install                          # every supported app on this Mac
-remctl mcp install --client claude-desktop  # Claude Desktop and Cowork; restart Claude afterwards
+remctl mcp install claude-desktop  # Claude Desktop and Cowork; restart Claude afterwards
 remctl mcp bundle --open                    # or install it as a one-click Claude Desktop extension
 remctl mcp status
 ```
 
-AI apps can read, create, edit, complete, and delete reminders and lists, search with paging, and restore reminders from Recently Deleted. Apps that support MCP Apps also get an interactive reminders widget, and apps on MCP revision 2026-07-28 get a `reminders` skill that teaches them how to use the tools. To use RemCTL from Claude Code, Codex, or Claude Desktop on another computer, `remctl mcp install --client tailscale` serves the same tools over your private Tailscale network.
+AI apps can read, create, edit, complete, and delete reminders and lists, search with paging, and restore reminders from Recently Deleted. Apps that support MCP Apps also get an interactive reminders widget, and apps on MCP revision 2026-07-28 get a `reminders` skill that teaches them how to use the tools. To use RemCTL from Claude Code, Codex, or Claude Desktop on another computer, `remctl mcp install tailscale` serves the same tools over your private Tailscale network.
 
 The [MCP guide](docs/mcp.md) has the full tool list and troubleshooting. There's also a guide for [Hermes Agent](docs/hermes.md).
 
@@ -107,7 +107,7 @@ claude plugin install remctl@remctl
 
 What you get:
 
-- **RemCTL's tools.** The plugin starts `remctl mcp` from `~/bin` or `~/.local/bin` (or `$REMCTL_BIN_DIR`, then `PATH`), the same server `remctl mcp install` connects, so Claude can read, create, edit, and complete your reminders.
+- **RemCTL's tools.** The plugin starts `remctl mcp serve` from `~/bin` or `~/.local/bin` (or `$REMCTL_BIN_DIR`, then `PATH`), the same server `remctl mcp install` connects, so Claude can read, create, edit, and complete your reminders.
 - **The band above the prompt.** How many tasks are left today and how many are overdue, a chip with a count for each list in its color, and your next few tasks with their list and due time. Overdue dates are red, ⚑ marks a flagged task, and `!`, `!!`, or `!!!` shows its priority. When the chips don't fit beside the summary, they get a row of their own. **Open ›** opens `/reminders`. When nothing is left, the band says so; when RemCTL can't read Reminders, it shows the error instead. The band hides while the `/reminders` pane is open, and Claude Code's `[-]` button collapses it.
 - **`/reminders`.** A pane with today's date and counts, and today's tasks grouped by list, in your sidebar's order. It docks beside the conversation in a window at least 110 columns wide, and opens above the prompt in a narrower one. Press ✓ to complete a task in Reminders: the row fills in, then leaves the list. **Undo** brings back the last task you completed, and only that one. Repeating tasks have no Undo because completing them advances the series. **Refresh** reads Reminders again, and "Updated" shows when it last did. The command also adds one line to the conversation, such as "Today: 6 left, 1 overdue.", which Claude can read.
 - **The status line.** With "Show tasks as" set to `status`, the summary moves under the prompt, with your next task: "Today: 6 left · 1 overdue · next: Record AppStories 23:00".
@@ -137,7 +137,7 @@ A few things to know:
 
 - **Mods need Claude Code 2.1.287 or later.** Run `claude --version` to check. Older versions still get RemCTL's tools, without the band or `/reminders`.
 - **The Claude app.** Its Code tab shows the band and `/reminders` once the app bundles Claude Code 2.1.287 or later. Until then, it has RemCTL's tools only.
-- **One connection is enough.** With the plugin installed, `remctl mcp install` and onboarding don't add another connection to Claude Code. If you connected Claude Code before with `remctl mcp install --client claude-code`, remove that connection so Claude doesn't see every RemCTL tool twice: `remctl mcp remove --client claude-code`, or run `remctl mcp install` again. `remctl doctor` points it out. Skills or prompts that name a tool such as `mcp__remctl__today` should then use `mcp__plugin_remctl_remctl__today`.
+- **One connection is enough.** With the plugin installed, `remctl mcp install` and onboarding don't add another connection to Claude Code. If you connected Claude Code before with `remctl mcp install claude-code`, remove that connection so Claude doesn't see every RemCTL tool twice: `remctl mcp uninstall claude-code`, or run `remctl mcp install` again. `remctl doctor` points it out. Skills or prompts that name a tool such as `mcp__remctl__today` should then use `mcp__plugin_remctl_remctl__today`.
 - **Updates.** Claude Code doesn't update plugins from this marketplace automatically unless you turn on auto-update for it in `/plugin` → Marketplaces. To update by hand, run `claude plugin marketplace update remctl`, then `claude plugin update remctl@remctl`.
 
 ## Use it in Codex
@@ -192,7 +192,7 @@ Read [SKILL.md](SKILL.md). In short: use the RemCTL MCP tools when they're conne
 Disconnect AI apps and remove the Claude Code and Codex plugins first, then run the uninstaller that came with the app (or `./uninstall.sh` from a checkout):
 
 ```bash
-remctl mcp remove
+remctl mcp uninstall
 claude plugin uninstall remctl@remctl && claude plugin marketplace remove remctl
 codex plugin remove remctl@remctl-local && codex plugin marketplace remove remctl-local
 ~/Applications/"RemCTL Capability Host.app"/Contents/Resources/Distribution/uninstall.sh

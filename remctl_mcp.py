@@ -262,7 +262,7 @@ REMINDER_ID = Param(
     minimum=INTEGER_ID_RANGE[0],
     maximum=INTEGER_ID_RANGE[1],
 )
-LIST_NAME = Param("list", "string", "List name. RemCTL resolves exact, case-insensitive, then emoji-prefixed matches.", max_length=512)
+LIST_NAME = Param("list", "string", "List name; case and a leading emoji are optional.", max_length=512)
 LIST_ID = Param("list_id", "integer", "Stable numeric list id from lists.", minimum=INTEGER_ID_RANGE[0], maximum=INTEGER_ID_RANGE[1])
 DUE_HELP = (
     "Due date: YYYY-MM-DD for all-day, 'YYYY-MM-DD HH:MM' for timed, relative forms such as "
@@ -338,9 +338,8 @@ PRIORITY = Param(
     coerce=_coerce_priority,
 )
 RECURRENCE_HELP = (
-    "Recurrence rule (needs a due date): daily, weekly, monthly, yearly; optional xN interval after the frequency "
-    "(daily x2); weekday lists (weekly mon,wed,fri); month days (monthly 1,15); ordinal weekdays "
-    "(monthly 4th-fri, monthly last-fri)."
+    "Recurrence rule (needs a due date): daily, weekly, monthly, yearly, with an optional interval (daily x2), "
+    "weekdays (weekly mon,wed,fri), month days (monthly 1,15), or ordinal weekdays (monthly 4th-fri, monthly last-fri)."
 )
 ALARM_HELP = "Alarm relative to the due date (15m, 1h, 1d; needs a due date) or an ISO datetime."
 
@@ -672,10 +671,13 @@ def _argv_run(args):
 PRIVATE_OPT_IN = Param(
     "private",
     "boolean",
-    "Opt in to Reminders-only metadata written through ReminderKit (RemCTL's --private). Required for "
-    "synced tags, rich links, sections, subtasks, assignment, Early Reminders, urgent state, and location "
-    "alarms. Without it, url is appended to the notes and create_reminder's tags become #hashtags in the title.",
+    "RemCTL's --private, written through ReminderKit: needed for synced tags, rich links, sections, subtasks, "
+    "assignment, Early Reminders, urgent state, and location alarms. Without it, url goes in the notes and "
+    "create_reminder adds tags to the title as #hashtags.",
     default=False,
+)
+LIST_PRIVATE_OPT_IN = Param(
+    "private", "boolean", "RemCTL's --private, written through ReminderKit: needed for the options marked private.", default=False,
 )
 TAGS_HELP = (
     "Tags as a list or comma-separated string. With private: true they are synced Reminders tags; "
@@ -689,8 +691,8 @@ REMINDER_METADATA_PARAMS = (
     Param(
         "smart_list",
         "string",
-        "Custom smart list name: section, section_id, new_section, and no_section then use this smart list's own sections, "
-        "not the reminder list's (private). run with smart-lists --json lists each custom smart list's sections and ids.",
+        "Custom smart list name; section, section_id, new_section, and no_section then use its own sections (private). "
+        "run smart-lists --json lists them with ids.",
         max_length=512,
     ),
     Param(
@@ -714,17 +716,17 @@ REMINDER_METADATA_PARAMS = (
     Param(
         "messaging_contact",
         "array",
-        "When Messaging a Person: one person's phone numbers or email addresses, or their name as it appears in "
-        "Contacts. The reminder shows when you message them in Messages (private). A name must match one contact and needs "
-        "Contacts access, which the user allows once by running remctl permissions contacts in Terminal. Replaces any earlier messaging contact.",
+        "When Messaging a Person (private): one person's phone numbers or email addresses, or their Contacts name, "
+        "which must match one contact and needs Contacts access (the user runs remctl permissions contacts once). "
+        "Replaces any earlier messaging contact.",
         items_type="string",
         max_items=10,
     ),
     Param(
         "location_address",
         "string",
-        "Street address with town or postal code for a location alarm (private). RemCTL resolves it first and creates "
-        "or changes nothing unless it finds exactly one street-sized match for the street typed. Check it with resolve_location.",
+        "Street address with town or postal code for a location alarm (private). Nothing is written unless it finds "
+        "exactly one street-sized match for the street typed; check it with resolve_location.",
         max_length=512,
     ),
     Param("latitude", "number", "Location alarm latitude (private); pass with longitude instead of location_address.", minimum=-90, maximum=90),
@@ -755,10 +757,9 @@ OPTIONAL_REMINDER_ID = Param(
     maximum=INTEGER_ID_RANGE[1],
 )
 BATCH_HELP = (
-    " A batch reports each id under results, plus succeeded, failed (not changed), and uncertain id lists, and is "
-    "an error unless every id succeeded. Never retry an uncertain id without checking it with get_reminder: a "
-    "repeating reminder advances one occurrence per completion. A batch stops after a stalled or uncertain write "
-    "and reports the ids it did not reach as skipped."
+    " A batch is an error unless every id succeeded. results reports each id, with succeeded, failed (unchanged), "
+    "and uncertain lists; after a stalled or uncertain write it stops and reports the rest as skipped. Never retry "
+    "an uncertain id without checking it with get_reminder: each completion advances a repeating reminder."
 )
 SEARCH_OUTPUT_SCHEMA = {
     "type": "object",
@@ -814,9 +815,9 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "search",
         "Find Reminders",
-        "Search reminder titles, notes, and saved links, ignoring case and accents. Active reminders only unless "
-        "include_completed is true. Scope to one list with list or list_id. Results are newest first and paged: "
-        "total counts every match; when hasMore is true, call again with offset set to nextOffset.",
+        "Search reminder titles, notes, and saved links, ignoring case and accents; active reminders only unless "
+        "include_completed is true, and one list with list or list_id. Newest first and paged: total counts every "
+        "match; while hasMore is true, call again with offset set to nextOffset.",
         (
             Param("query", "string", "Text to find in reminder titles, notes, or saved links.", required=True, max_length=512),
             Param("include_completed", "boolean", "Include completed reminders.", default=False),
@@ -844,8 +845,8 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "lists",
         "Reminder Lists",
-        "Return every Reminders list with its numeric id, color, badge, type, and pin state. Each list, but not a group, has "
-        "deepLink, which opens it in Reminders, and infoLink, which opens its List Info sheet.",
+        "Return every Reminders list with its numeric id, color, badge, type, and pin state. Lists, not groups, have "
+        "deepLink (opens it in Reminders) and infoLink (its List Info sheet).",
         (),
         _argv_lists, "lists", read_only=True, idempotent=True, timeout=45, output_schema=ROWS_OUTPUT_SCHEMA,
     ),
@@ -868,10 +869,9 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "resolve_location",
         "Resolve Location",
-        "Look up a street address with Apple's geocoder before using it for a location alarm. Writes nothing. "
-        "status is resolved (usable), ambiguous, imprecise (a whole city or region), unconfirmed (a different street, or no town "
-        "or postal code in the query; see reason), or not_found. "
-        "Personal labels such as Home are refused: ask the user for the address.",
+        "Check a street address with Apple's geocoder before using it for a location alarm; writes nothing. "
+        "status is resolved (usable), ambiguous, imprecise (a whole city or region), unconfirmed (another street, or no town "
+        "or postal code; see reason), or not_found. Labels such as Home are refused: ask for the address.",
         (Param("query", "string", "Street address or place to look up.", required=True, max_length=512),),
         _argv_resolve_location, "generic", read_only=True, idempotent=True, open_world=True, timeout=45,
         output_schema=OBJECT_OUTPUT_SCHEMA,
@@ -880,8 +880,7 @@ TOOLS: tuple[Tool, ...] = (
         "create_reminder",
         "Create Reminder",
         "Create one reminder. Returns status, the new numeric id, and any warnings (a failed flag step keeps the reminder). "
-        "Set private to true for synced tags, rich links, sections, subtasks, assignment, Early Reminders, urgent state, "
-        "location alarms, and the messaging contact. If a private step fails after the reminder exists, the result has status partial and the id: "
+        "If a private step fails after the reminder exists, the result has status partial and the id: "
         "finish with update_reminder instead of creating it again.",
         (
             Param("title", "string", "Reminder title.", required=True, max_length=1024),
@@ -892,10 +891,9 @@ TOOLS: tuple[Tool, ...] = (
             PRIORITY,
             Param("recurrence", "string", RECURRENCE_HELP + " Also accepts an exported recurrence JSON object as a string.", max_length=4096),
             Param("alarm", "string", ALARM_HELP, max_length=64),
-            Param("url", "string", "URL. With private: true, a synced rich link: a public web URL or an app link such as obsidian://...; otherwise appended to the notes.", max_length=2048),
+            Param("url", "string", "URL. With private, a synced rich link (a web URL or an app link such as obsidian://); otherwise added to the notes.", max_length=2048),
             Param("tags", "string", TAGS_HELP, max_length=512, coerce=_coerce_tag_list),
-            Param("flagged", "boolean", "Flag the reminder after creating it, through ReminderKit without opening Reminders "
-                  "when the private helper is available, otherwise through AppleScript.", default=False),
+            Param("flagged", "boolean", "Flag the reminder after creating it, as set_flagged does.", default=False),
             PRIVATE_OPT_IN,
             *REMINDER_METADATA_PARAMS,
         ),
@@ -920,7 +918,7 @@ TOOLS: tuple[Tool, ...] = (
             PRIORITY,
             Param("recurrence", "string", RECURRENCE_HELP + " Also accepts an exported recurrence JSON object as a string.", max_length=4096),
             Param("alarm", "string", ALARM_HELP + " Use clear to remove the alarm.", max_length=64),
-            Param("url", "string", "URL. With private: true, a synced rich link added beside any others: a public web URL or an app link such as obsidian://...; otherwise appended to the notes.", max_length=2048),
+            Param("url", "string", "URL. With private, a synced rich link added beside any others (a web URL or an app link such as obsidian://); otherwise added to the notes.", max_length=2048),
             Param("set_url", "string", "Replace every rich link with this one (private): a public web URL or an app link.", max_length=2048),
             Param("clear_urls", "boolean", "Remove every rich link (private).", default=False),
             Param("no_section", "boolean", "Take the reminder out of its section in its list, or in smart_list (private).", default=False),
@@ -959,8 +957,8 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "set_flagged",
         "Set Flag",
-        "Flag or unflag a reminder. Uses ReminderKit, which does not open Reminders, when the private helper is "
-        "available; otherwise Reminders automation (AppleScript), which opens Reminders.",
+        "Flag or unflag a reminder through ReminderKit, or through AppleScript, which opens Reminders, "
+        "when the private helper is unavailable.",
         (
             REMINDER_ID,
             Param("flagged", "boolean", "true flags the reminder; false removes the flag.", required=True),
@@ -1003,7 +1001,7 @@ TOOLS: tuple[Tool, ...] = (
         (
             Param("name", "string", "List name.", required=True, max_length=512),
             Param("color", "string", "Color name (red, orange, yellow, green, blue, purple, brown, cyan), or #RRGGBB with private.", max_length=32),
-            PRIVATE_OPT_IN,
+            LIST_PRIVATE_OPT_IN,
             Param("symbol", "string", "Official Reminders list symbol name (private).", max_length=128),
             Param("emoji", "string", "Emoji badge (private).", max_length=32),
             Param("groceries", "boolean", "Create a Groceries list (private).", default=False),
@@ -1028,7 +1026,7 @@ TOOLS: tuple[Tool, ...] = (
             Param("groceries", "boolean", "Convert to a Groceries list (private)."),
             Param("standard", "boolean", "Convert to a standard list (private)."),
             Param("grocery_locale", "string", "Groceries language, such as en_US or it_IT (private).", max_length=32),
-            PRIVATE_OPT_IN,
+            LIST_PRIVATE_OPT_IN,
         ),
         _argv_update_list, "change", read_only=False, idempotent=True, timeout=90,
         require_one_of=("new_name", "color", "symbol", "emoji", "groceries", "standard", "grocery_locale"), mutually_exclusive=(("list", "list_id"), ("groceries", "standard")),
@@ -1870,6 +1868,13 @@ class MCPServer:
             info["icons"] = list(self.config.icons)
         return info
 
+    def instructions(self) -> str:
+        """Codex plugin mode sends short instructions; see remctl_plugin.INSTRUCTIONS."""
+        if self.plugin:
+            from remctl_plugin import INSTRUCTIONS
+            return INSTRUCTIONS
+        return SERVER_INSTRUCTIONS
+
     def capabilities(self, *, modern: bool = False) -> dict[str, Any]:
         """Server capabilities; the Skills extension is declared to 2026-07-28 clients only."""
         capabilities = {
@@ -1996,7 +2001,7 @@ class MCPServer:
             return {
                 "supportedVersions": list(MODERN_PROTOCOL_VERSIONS),
                 "capabilities": self.capabilities(modern=True),
-                "instructions": SERVER_INSTRUCTIONS,
+                "instructions": self.instructions(),
                 "ttlMs": LIST_TTL_MS,
                 "cacheScope": "public",
                 "_meta": {META_SERVER_INFO: self.implementation(with_icons=True)},
@@ -2087,8 +2092,9 @@ class MCPServer:
         return {
             "protocolVersion": version,
             "capabilities": self.capabilities(),
-            "serverInfo": self.implementation(with_icons=True),
-            "instructions": SERVER_INSTRUCTIONS,
+            # Icons joined MCP in 2025-11-25. Older SDKs validate serverInfo strictly and drop the connection.
+            "serverInfo": self.implementation(with_icons=version == "2025-11-25"),
+            "instructions": self.instructions(),
         }
 
     # -- tools ----------------------------------------------------------------
@@ -2352,7 +2358,7 @@ def server_command(cli_path: Path) -> tuple[str, list[str]]:
     start servers with a minimal PATH that may not contain python3.
     """
 
-    return stable_interpreter(), [str(cli_path), "mcp"]
+    return stable_interpreter(), [str(cli_path), "mcp", "serve"]
 
 
 # The two commands folders install.sh documents: the default and REMCTL_BIN_DIR=~/.local/bin.
@@ -2380,7 +2386,7 @@ def project_server_command(cli_path: Path) -> tuple[str, list[str]]:
     # A folder goes inside double quotes and a PATH list: skip one that can't.
     if own not in folders and re.fullmatch(r'[^"$`\\:]*', own.removeprefix("$HOME")):
         folders.append(own)
-    return "/bin/sh", ["-c", f'PATH="{":".join(folders)}:$PATH" exec {shlex.quote(cli_path.name)} mcp']
+    return "/bin/sh", ["-c", f'PATH="{":".join(folders)}:$PATH" exec {shlex.quote(cli_path.name)} mcp serve']
 
 
 def _run(argv: list[str], *, timeout: float = 60.0, runner: Callable[..., Any] | None = None,
@@ -2741,7 +2747,7 @@ def _launched_args(server: dict[str, Any], *, expands_braces: bool) -> tuple[str
     """The interpreter a registered server starts, and the RemCTL script and arguments it runs.
 
     Shared project configs avoid user-specific paths (#89). A shell command such
-    as `sh -c 'PATH="$HOME/bin:$PATH" exec remctl mcp'` or `sh -c 'exec
+    as `sh -c 'PATH="$HOME/bin:$PATH" exec remctl mcp serve'` or `sh -c 'exec
     "$HOME/bin/remctl" mcp'` is read the way sh would run it, and Claude Code
     expands ${HOME} in its own config files. The script can also be the
     command itself, since the installed remctl starts its own Python; the
@@ -2768,8 +2774,14 @@ def _launched_args(server: dict[str, Any], *, expands_braces: bool) -> tuple[str
         if words and "/" not in words[0]:
             words[0] = shutil.which(words[0], path=path) or words[0]
         return argv[0], words
-    # [interpreter, script, "mcp"], or [script, "mcp"] when the script runs itself.
-    return (None, argv) if argv[1:] == ["mcp"] else (argv[0], argv[1:])
+    # [interpreter, script, "mcp", "serve"], or [script, "mcp", "serve"] when the script runs itself.
+    return (None, argv) if argv[1:] in (["mcp"], ["mcp", "serve"]) else (argv[0], argv[1:])
+
+
+def _serve_args(args: list[str]) -> list[str]:
+    """Apps registered before `mcp serve` became the written form run plain `remctl mcp`, which still serves."""
+
+    return [*args, "serve"] if args[-1:] == ["mcp"] else args
 
 
 def _same_cli_args(args: Any, expected: list[str]) -> bool:
@@ -2779,7 +2791,8 @@ def _same_cli_args(args: Any, expected: list[str]) -> bool:
     registered before then still name the link. Both paths reach the same file.
     """
 
-    args = list(args) if isinstance(args, list) else []
+    args = _serve_args(list(args)) if isinstance(args, list) else []
+    expected = _serve_args(expected)
     if args == expected:
         return True
     if len(args) != len(expected) or args[1:] != expected[1:] or not isinstance(args[0], str):
@@ -3442,7 +3455,7 @@ def http_agent_plist(cli_path: Path) -> dict[str, Any]:
     command, args = server_command(cli_path)
     return {
         "Label": HTTP_AGENT_LABEL,
-        "ProgramArguments": [command, *args, "serve", "--http"],
+        "ProgramArguments": [command, *args, "--http"],
         "RunAtLoad": True,
         "KeepAlive": True,
         "LimitLoadToSessionType": "Aqua",

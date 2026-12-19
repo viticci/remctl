@@ -77,13 +77,24 @@ def validate(value, schema, path="arguments"):
         raise ValueError(f"{path} is out of range")
 
 
+# Codex copies a plugin server's instructions into every model tool's spec and
+# hides this plugin format's tools past 8,000 bytes each and 64,000 shared with
+# other plugins (codex-rs/core/src/mcp_tool_exposure.rs). The full guidance
+# lives in the plugin's reminders skill instead.
+INSTRUCTIONS = "Apple Reminders on this Mac. Read the RemCTL reminders skill first."
+
+
 def result(value, error=False):
     return {"content": [{"type": "text", "text": json.dumps(value, ensure_ascii=False)}],
             "structuredContent": value, "isError": error}
 
 
-def descriptor(name, title, schema=EMPTY, read=True, entrypoints=None, model=False, extra=None):
-    meta = {"ui": {"resourceUri": UI_URI, "visibility": ["app", "model"] if model else ["app"]}}
+# Every plugin tool is app-only. A model call to a tool with a UI resource
+# opens a new Codex tab that the agent can't close (#93), so the model links to
+# the workspace instead (see ui/src/links.ts). Entrypoints ignore visibility,
+# so the sidebar still opens the workspace.
+def descriptor(name, title, schema=EMPTY, read=True, entrypoints=None, extra=None):
+    meta = {"ui": {"resourceUri": UI_URI, "visibility": ["app"]}}
     if entrypoints:
         meta["openai/ui"] = {"entrypoints": entrypoints}
     if extra:
@@ -129,7 +140,7 @@ class Plugin:
     def descriptors(self):
         operations = list(ADVANCED)
         tools = [
-            descriptor("open_workspace", "Reminders", entrypoints=[{"type": "global"}], model=True),
+            descriptor("open_workspace", "Reminders", entrypoints=[{"type": "global"}]),
             descriptor("open_selection", "Selected Reminders", entrypoints=[{"type": "thread"}]),
             descriptor("open_remctl_file", "RemCTL File", {"type": "object", "properties": {"file": {"type": "object", "properties": {"name": {"type": "string"}, "resourceUri": {"type": "string"}}, "required": ["name", "resourceUri"]}}, "required": ["file"]}, entrypoints=[{"type": "file", "extensions": [".remctl"]}]),
             descriptor("workspace_query", "Browse Reminders", QUERY_SCHEMA),
@@ -418,8 +429,11 @@ class Plugin:
             return response
 
     def resource(self, uri, context):
-        if uri == UI_URI:
-            # A running worker keeps its matching UI when a newer build is installed.
+        # A running worker keeps its matching UI when a newer build is installed.
+        # A new worker also answers an earlier build's address with its own page,
+        # because a running Codex can keep the old tool list after an update and
+        # would otherwise show "Couldn't display Reminders".
+        if uri == UI_URI or re.fullmatch(r"ui://remctl/workspace-[0-9a-f]{12}\.html", uri):
             return {"contents": [{"uri": uri, "mimeType": MIME, "text": _UI_HTML, "_meta": {
                 "ui": {"csp": {"connectDomains": [], "resourceDomains": []}, "permissions": {"clipboardWrite": {}}},
                 "openai/ui": {"preferredDisplayMode": "fullscreen", "availableDisplayModes": ["inline", "fullscreen"]}}}]}

@@ -51,16 +51,59 @@ class DesktopPluginTests(unittest.TestCase):
             self.assertTrue(invalid["isError"])
             self.assertNotIn("ui", invalid.get("_meta", {}))
 
+    def test_model_cannot_open_workspace_tabs(self):
+        # Codex opens a new tab for every model call to a tool with a UI
+        # resource, and the agent can't close tabs (#93). The model links to
+        # the workspace instead, which reuses the open tab.
+        catalog = request(self.server, "tools/list", {})["result"]["tools"]
+        for tool in catalog:
+            ui = tool.get("_meta", {}).get("ui", {})
+            if ui.get("resourceUri"):
+                self.assertEqual(ui.get("visibility"), ["app"], tool["name"])
+
+    def test_model_tools_fit_codex_plugin_budget(self):
+        # Codex hides this plugin format's tools silently past 8,000 bytes per
+        # tool spec and 64,000 shared with NotesCTL, and each spec repeats the
+        # server instructions (codex-rs/core/src/mcp_tool_exposure.rs). Past
+        # those limits the agent loses RemCTL's tools in Codex chats.
+        def size(value):
+            return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode())
+        init = request(self.server, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "codex", "version": "1"}})
+        namespace = init["result"]["instructions"].encode()[:1000].decode(errors="ignore")
+        specs = {}
+        for tool in request(self.server, "tools/list", {})["result"]["tools"]:
+            if tool.get("_meta", {}).get("ui", {}).get("visibility") == ["app"]:
+                continue
+            description = f"{tool['description']} This tool is part of plugin `RemCTL`."
+            function = {"type": "function", "name": tool["name"], "description": description.encode()[:1000].decode(errors="ignore"),
+                        "strict": False, "parameters": tool["inputSchema"]}
+            specs[tool["name"]] = size({"type": "namespace", "name": "mcp__remctl__", "description": namespace, "tools": [function]})
+        self.assertEqual(len(specs), 21)
+        self.assertLess(max(specs.values()), 8000, specs)
+        # This counts high: Codex drops schema defaults and limits, and strips parameter
+        # descriptions over 5,000 bytes. NotesCTL takes about 31,500, so both plugins fit.
+        self.assertLessEqual(sum(specs.values()), 28500, sorted(specs.items(), key=lambda item: -item[1])[:5])
+
     def test_workspace_entrypoint_keeps_its_ui_resource(self):
         catalog = {tool["name"]: tool for tool in request(self.server, "tools/list", {})["result"]["tools"]}
         entry = catalog["open_workspace"]
         self.assertEqual(entry["_meta"]["ui"]["resourceUri"], p.UI_URI)
-        self.assertIn("model", entry["_meta"]["ui"]["visibility"])
+        self.assertEqual(entry["_meta"]["openai/ui"]["entrypoints"], [{"type": "global"}])
         value = self.call("open_workspace")
         self.assertFalse(value.get("isError"), value)
         self.assertEqual(value["_meta"]["ui"]["resourceUri"], p.UI_URI)
         resource = self.server.plugin.resource(p.UI_URI, None)
         self.assertTrue(resource["contents"][0]["text"])
+
+    def test_workspace_from_an_earlier_build_gets_the_current_page(self):
+        # After an update, a running Codex can still ask the new server for the
+        # previous build's page address; "Resource not found" broke the sidebar.
+        old = "ui://remctl/workspace-9fe93a46c305.html"
+        value = request(self.server, "resources/read", {"uri": old})["result"]["contents"][0]
+        self.assertEqual(value["uri"], old)
+        self.assertEqual(value["text"], self.server.plugin.resource(p.UI_URI, None)["contents"][0]["text"])
+        missing = request(self.server, "resources/read", {"uri": "ui://remctl/workspace-old.html"})
+        self.assertIn("error", missing)
 
     def test_settings_merge_and_native_layout(self):
         self.call("update_settings",{"set":{"layout":"columns"}})

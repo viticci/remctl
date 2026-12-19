@@ -63,6 +63,10 @@ function applyInsets(context: any) {
   const bottom = context?.safeAreaInsets?.bottom;
   if (typeof bottom === "number") document.documentElement.style.setProperty("--host-safe-bottom", `${bottom}px`);
 }
+// Newer hosts send each later workspace link as openai/notifications/navigate.
+// Older ones only change hostContext["openai/deepLink"]; main.tsx handles both.
+extensions.onNavigate = ({ url }) =>
+  listeners.forEach((fn) => fn({ type: "navigate", url }));
 app.onhostcontextchanged = (context) => {
   applyInsets(context);
   if (context.theme) applyDocumentTheme(context.theme);
@@ -196,4 +200,49 @@ export function safeLink(url: string) {
   return /^https?:\/\/./i.test(url) || isAppLink(url)
     ? app.openLink({ url })
     : Promise.reject(new Error("Unsupported link"));
+}
+// Annotations (Desktop): the user points at a reminder and comments on it,
+// and the host shares the comment, a screenshot and this metadata with the
+// conversation. Undefined where the host has no annotation API.
+export const annotation = typeof document === "undefined" ? undefined : document.oai?.annotation;
+export function commentOn(element: HTMLElement | null, item: RecordData) {
+  if (!annotation || !element) return false;
+  return annotation.request(element, {
+    metadata: { remctlId: item.id, title: item.title || "", list: item.list || null },
+  }).accepted;
+}
+// WebMCP (Desktop): tools an agent can call on the open workspace tab. They
+// change only what the workspace shows; reminder changes stay with the MCP
+// tools, which carry their own approvals. Chromium has shipped the API as
+// window.toolManager and, in earlier drafts, as document.modelContext or
+// navigator.modelContext. One definition carries both shapes.
+export type WebTool = {
+  name: string;
+  title: string;
+  description: string;
+  inputSchema: RecordData;
+  readOnly?: boolean;
+  // Output includes text from other people, such as reminder titles from shared lists.
+  untrusted?: boolean;
+  execute: (input: RecordData) => Promise<RecordData> | RecordData;
+};
+export function registerWebTools(tools: WebTool[]) {
+  const scope = globalThis as any;
+  const registry = scope.toolManager?.registerTool
+    ? scope.toolManager
+    : [scope.document?.modelContext, scope.navigator?.modelContext].find((context) => context?.registerTool);
+  if (!registry) return false;
+  for (const tool of tools) {
+    const properties = {
+      title: tool.title,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      outputSchema: { type: "object" },
+      annotations: { readOnlyHint: Boolean(tool.readOnly), untrustedContentHint: Boolean(tool.untrusted) },
+    };
+    Promise.resolve()
+      .then(() => registry.registerTool({ name: tool.name, ...properties, naturalLanguageProperties: properties, execute: tool.execute }))
+      .catch(() => {});
+  }
+  return true;
 }

@@ -154,7 +154,7 @@ After an upgrade:
 
 - AI apps that already had RemCTL open keep running the old code until they reconnect or you start a new session.
 - Upgrading from 2.7.2 or earlier moves RemCTL's files out of `~/bin`. AI apps that had RemCTL open still run its tools, but can't load its reminder cards until you quit and reopen them.
-- If the Tailscale endpoint is running, the installer restarts it and checks that it's healthy. If that fails, run `remctl mcp status` and repair it with `remctl mcp install --client tailscale`.
+- If the Tailscale endpoint is running, the installer restarts it and checks that it's healthy. If that fails, run `remctl mcp status` and repair it with `remctl mcp install tailscale`.
 - Codex plugin users should refresh the plugin. See [Updating the plugin](desktop-plugin.md#update).
 
 ### Upgrading from 1.7.1
@@ -268,7 +268,7 @@ remctl completion fish | source
 Disconnect AI apps and remove the Codex plugin first, because the plugin is served from inside the app:
 
 ```bash
-remctl mcp remove
+remctl mcp uninstall
 codex plugin remove remctl@remctl-local
 codex plugin marketplace remove remctl-local
 ```

@@ -30,7 +30,7 @@ Some features use Apple's private ReminderKit framework: sections, tags, attachm
 If you connected Codex to RemCTL before (with `remctl mcp install` or during onboarding), remove that connection, then restart Codex. Codex would otherwise see RemCTL twice, and the older connection hides 'Reminders' in the sidebar. This doesn't affect the plugin or your other AI apps:
 
 ```bash
-remctl mcp remove --client codex
+remctl mcp uninstall codex
 ```
 
 Once the plugin is installed, `remctl mcp install` and onboarding leave Codex to it: they add nothing, and they remove an older connection if they find one. `remctl doctor` points one out.
@@ -57,7 +57,7 @@ Codex can keep running the old version in an open workspace or conversation. Clo
 
 ## Custom install locations
 
-The plugin starts `remctl mcp` from the first of `$REMCTL_BIN_DIR/remctl`, `~/bin/remctl`, and `~/.local/bin/remctl` that exists, then from `PATH`. Both default layouts work without changes. Apps opened from the Dock don't see your shell's `PATH` or `REMCTL_BIN_DIR`, so for any other location, register a checkout instead of the app and change the path in `plugins/remctl/mcp.json` in that checkout. Don't edit the copy inside the app; that breaks its signature. Keep your change when you pull updates.
+The plugin starts `remctl mcp serve` from the first of `$REMCTL_BIN_DIR/remctl`, `~/bin/remctl`, and `~/.local/bin/remctl` that exists, then from `PATH`. Both default layouts work without changes. Apps opened from the Dock don't see your shell's `PATH` or `REMCTL_BIN_DIR`, so for any other location, register a checkout instead of the app and change the path in `plugins/remctl/mcp.json` in that checkout. Don't edit the copy inside the app; that breaks its signature. Keep your change when you pull updates.
 
 ## Remove
 
@@ -70,7 +70,9 @@ This removes the plugin only. RemCTL and your reminders stay. To remove RemCTL t
 
 ## The workspace
 
-The standard reminder tools used in conversation return data without opening a workspace. Open Reminders from the sidebar, or explicitly ask to open the workspace, when you want the interface. The standalone MCP server still offers its reminders widget to compatible clients.
+Codex never opens the workspace on its own. The reminder tools it uses in conversation return data, and when you ask to see something it replies with a link instead. Open Reminders from the sidebar or click the link. If the workspace is already open, the link switches it to that page instead of opening another. The standalone MCP server still offers its reminders widget to compatible clients.
+
+The page's title names the view it shows, such as Today or Groceries.
 
 **Lists.** The sidebar works like Reminders'. Today, Scheduled, Flagged, All, Completed, Assigned to Me, and Recently Deleted sit alongside your lists, groups, and custom smart lists, each with its real color, emoji, or Reminders symbol. Custom smart lists stay inside their Reminders folders, alongside ordinary lists. Groups fold with their arrow. Hover over a list to pin it. Pinned lists become tiles at the top, in the same order as Apple Reminders, and pins sync back to Reminders.
 
@@ -116,9 +118,17 @@ Right-click a list, folder, or custom smart list and choose **Move Up** or **Mov
 
 Shortcuts work while the workspace has keyboard focus. Text fields keep their normal shortcuts.
 
+## Workspace links
+
+A workspace link opens Reminders at a view, list, smart list, or reminder: `codex://plugins/remctl@remctl-local/app/open_workspace?path=%2Flist%2F12`. The path, percent-encoded, is one of `/today`, `/scheduled`, `/flagged`, `/all`, `/completed`, `/assigned`, `/urgent`, `/overdue`, `/deleted`, `/list/<id>`, `/smart/<id>`, or `/reminder/<id or UUID>`. Right-click a list or smart list and choose **Copy list link**, use **Copy reminder link** on a reminder, or choose **Copy link to this view** in the command palette. Codex replies with the same links. They work only in Codex for Mac with this plugin installed.
+
 ## Conversations
 
 The workspace only shares what you choose. Select reminders and attach them to the conversation; each one shows up as a chip you can remove. 'Selected Reminders' keeps track of what's attached, and 'Choose reminders' lets you browse for more. You can also type `@RemCTL` in the composer to mention a single reminder.
+
+**Comment…** on a reminder's menu lets you point at it and write a comment, the way you would annotate a page. Codex gets your comment, a screenshot of the reminder, and its RemCTL ID, so you can ask for a change in place. It appears only where Codex supports annotations.
+
+While the workspace is open, Codex can also drive it with four tools the page provides (WebMCP): it can read what the page shows, switch to a view, change the layout, and select reminders. Ask in the chat box on the Reminders page; other chats can't see these tools. They change only what you see; changes to reminders still go through the regular tools and their approvals. Reminder text they return is marked as untrusted, because shared lists can hold other people's words.
 
 'Ask ChatGPT…' drafts a prompt about the selected reminders and lets you review it and pick the current or a new conversation before sending. Nothing is sent without a click. 'Copy link' copies a link to the reminder in the workspace, and 'Open in Reminders' opens it in Apple's app.
 

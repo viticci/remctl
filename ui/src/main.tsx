@@ -29,6 +29,7 @@ import {
   RefreshCw,
   Undo2,
   MessageSquare,
+  MessageSquarePlus,
   PanelRight,
   Download,
   Folder,
@@ -58,8 +59,12 @@ import {
   discuss,
   safeLink,
   subscribe,
+  annotation,
+  commentOn,
+  registerWebTools,
   RecordData as D,
 } from "./bridge";
+import {parseRoute, routePath, workspaceLink, Route} from "./links";
 import {
   ListBadge,
   listChoices,
@@ -313,6 +318,22 @@ function Workspace() {
     setLayout(layoutFor(next));
     refresh(next);
   };
+  // Workspace links (ui/src/links.ts) open a view, a list, or a reminder.
+  const linkSeen = useRef<string>(undefined);
+  const navigateEvents = useRef(false);
+  const followRoute = (route: Route | null) => {
+    if (!route) return;
+    if ("reminder" in route)
+      call("workspace_detail", { identifier: route.reminder })
+        .then(setDetail)
+        .catch(report);
+    else navigate(route);
+  };
+  const copyLink = (path: string) =>
+    run(async () => {
+      await navigator.clipboard.writeText(workspaceLink(path));
+      setToast("Link copied");
+    });
   const openDetail = async (item: D) => {
     if (queryRef.current.view === "deleted") {
       setDetail(item);
@@ -389,6 +410,9 @@ function Workspace() {
           }
           if (!initialized.current) {
             initialized.current = true;
+            // This first result shows Today. A link that arrived before it
+            // still wins.
+            if (linkSeen.current) followRoute(parseRoute(linkSeen.current));
             call("read_settings")
               .then((s) => {
                 setSettings(s.values);
@@ -423,22 +447,19 @@ function Workspace() {
             setAttached(items.map((i) => i.id));
             setAttachedDetails(items);
           }
-          const route = extensions.deepLink.getCurrent()?.url;
-          if (route) {
-            const parts = route.split("/").filter(Boolean);
-            if (parts[0] === "reminder" && parts[1])
-              call("workspace_detail", {
-                identifier: decodeURIComponent(parts[1]),
-              })
-                .then(setDetail)
-                .catch(report);
-            else if (parts[0] === "list" && /^\d+$/.test(parts[1]))
-              navigate({ view: "list", listId: Number(parts[1]) });
-            else if (
-              ["today", "scheduled", "flagged", "all"].includes(parts[0])
-            )
-              navigate({ view: parts[0] });
+          // Older hosts report each link only here, and repeat the last one
+          // with every theme or size change. Follow a link once, and stop
+          // reading this field after the host sends a navigate event.
+          const url = extensions.deepLink.getCurrent()?.url;
+          if (url && url !== linkSeen.current && !navigateEvents.current) {
+            linkSeen.current = url;
+            followRoute(parseRoute(url));
           }
+        }
+        if (event.type === "navigate") {
+          navigateEvents.current = true;
+          linkSeen.current = event.url;
+          followRoute(parseRoute(event.url));
         }
       }),
     [],
@@ -735,6 +756,73 @@ function Workspace() {
           ({ assigned: "Assigned to Me", deleted: "Recently Deleted" } as Record<string, string>)[query.view] ||
           titleCase(query.view || "Reminders");
   const smartList = data.smartLists?.find((l: D) => l.id === query.smartId);
+  // Codex labels the tab with a nonempty document.title, so several open
+  // workspace tabs say which view each one shows.
+  useEffect(() => {
+    document.title = surface === "file" ? file?.name || "RemCTL File" : heading;
+  }, [heading, surface, file?.name]);
+  // WebMCP tools read and drive this tab through the latest state.
+  const live = useRef<D>({});
+  live.current = { query, heading, layout, items: data.items, selection, followRoute, chooseLayout, setSelection };
+  useEffect(() => {
+    registerWebTools([
+      {
+        name: "current_view",
+        title: "Current Reminders view",
+        description: "What this RemCTL Reminders workspace tab shows now: its path, title, layout, selected reminder IDs, and up to 50 loaded reminders with their RemCTL IDs.",
+        inputSchema: { type: "object", properties: {} },
+        readOnly: true,
+        untrusted: true,
+        execute: () => {
+          const { query, heading, layout, items, selection } = live.current;
+          return {
+            path: routePath(query),
+            title: heading,
+            layout,
+            selected: selection,
+            reminders: (items || []).slice(0, 50).map((item: D) => ({
+              id: item.id, title: item.title, list: item.list, dueDate: item.displayDate || item.dueDate || null, completed: Boolean(item.completed),
+            })),
+          };
+        },
+      },
+      {
+        name: "show_view",
+        title: "Show a Reminders view",
+        description: "Show a view, list, smart list, or reminder in this workspace tab. Paths: /today, /scheduled, /flagged, /all, /completed, /assigned, /urgent, /overdue, /deleted, /list/<list ID>, /smart/<smart list ID>, /reminder/<reminder ID or UUID>.",
+        inputSchema: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+        execute: ({ path }) => {
+          const route = parseRoute(path);
+          if (!route) throw new Error(`Unknown workspace path: ${path}`);
+          live.current.followRoute(route);
+          return { shown: path };
+        },
+      },
+      {
+        name: "set_layout",
+        title: "Change the Reminders layout",
+        description: "Show the current view as a list, in columns by section, or as a calendar.",
+        inputSchema: { type: "object", properties: { layout: { type: "string", enum: ["list", "columns", "calendar"] } }, required: ["layout"] },
+        execute: ({ layout }) => {
+          if (!["list", "columns", "calendar"].includes(layout)) throw new Error(`Unknown layout: ${layout}`);
+          live.current.chooseLayout(layout);
+          return { layout };
+        },
+      },
+      {
+        name: "select_reminders",
+        title: "Select reminders",
+        description: "Highlight reminders in the current view by RemCTL ID, for example before the user attaches them to the conversation. Only reminders loaded in the view can be selected; an empty list clears the selection.",
+        inputSchema: { type: "object", properties: { ids: { type: "array", items: { type: "integer" } } }, required: ["ids"] },
+        execute: ({ ids }) => {
+          const loaded = new Set((live.current.items || []).map((item: D) => item.id));
+          const selected = (Array.isArray(ids) ? ids : []).filter((id: number) => loaded.has(id));
+          live.current.setSelection(selected);
+          return { selected, missing: (ids || []).filter((id: number) => !loaded.has(id)) };
+        },
+      },
+    ]);
+  }, []);
   const sidebarEntries = sidebarLists(lists, data.smartLists || []).map((list: D) => ({
     ...list, badge: {...list.badge, image: symbols[list.badge?.symbol || "default"] || list.badge?.image},
   }));
@@ -940,14 +1028,20 @@ function Workspace() {
       {
         label: "Copy reminder link",
         icon: <Link2 size={15} />,
-        run: () =>
-          run(async () => {
-            await navigator.clipboard.writeText(
-              `codex://plugins/remctl@remctl-local/app/open_workspace?path=${encodeURIComponent("/reminder/" + item.objectUUID)}`,
-            );
-            setToast("Link copied");
-          }),
+        run: () => copyLink(`/reminder/${item.objectUUID || item.id}`),
       },
+      ...(annotation
+        ? [{
+            label: "Comment…",
+            icon: <MessageSquarePlus size={15} />,
+            disabled: items.length > 1,
+            // Must run inside the click: the host only accepts a user gesture.
+            run: () => {
+              if (!commentOn(document.querySelector<HTMLElement>(`[data-reminder-id="${item.id}"]`), item))
+                setToast("Comments aren't available here");
+            },
+          }]
+        : []),
       {
         label: "Open in Reminders",
         icon: <ArrowUpRight size={15} />,
@@ -969,6 +1063,7 @@ function Workspace() {
   const smartListActions = (list: D): Action[] => [
     {label: list.pinned ? "Unpin smart list" : "Pin smart list", disabled: !settings.advancedFeatures, run: () => togglePin(list, true)},
     {label: "Edit smart list…", run: () => openAction("manage_smart_list_edit", {smart_list_id: list.id, private: true})},
+    {label: "Copy smart list link", icon: <Link2 size={15} />, run: () => copyLink(`/smart/${list.id}`)},
     {label: "Delete smart list…", danger: true, run: () => openAction("manage_smart_list_delete", {smart_list_id: list.id, private: true})},
   ];
   const pinButton = (list: D, smart = false) => !list.isGroup && <button type="button" className={"list-pin " + (list.pinned ? "pinned" : "")} aria-label={`${list.pinned ? "Unpin" : "Pin"} ${list.title || list.name}`} aria-pressed={Boolean(list.pinned)} title={settings.advancedFeatures ? (list.pinned ? "Unpin list" : "Pin list") : "Enable Advanced Reminders features to pin lists"} disabled={busy || !settings.advancedFeatures} onClick={() => togglePin(list, smart)}><Pin size={12} fill={list.pinned ? "currentColor" : "none"}/></button>;
@@ -1042,6 +1137,11 @@ function Workspace() {
                     }),
                   ),
               })),
+          },
+          {
+            label: "Copy list link",
+            icon: <Link2 size={15} />,
+            run: () => copyLink(`/list/${list.id}`),
           },
           {
             label: "Export list…",
@@ -1231,6 +1331,13 @@ function Workspace() {
         setModal(null);
       },
     })),
+    ...(routePath(query) ? [{
+      label: "Copy link to this view",
+      run: () => {
+        copyLink(routePath(query)!);
+        setModal(null);
+      },
+    }] : []),
     ...["list", "columns", "calendar"].map((value) => ({
       label: titleCase(value) + " layout",
       run: () => {
@@ -3388,7 +3495,7 @@ function Inspector({
                 label="Copy link"
                 onClick={() =>
                   navigator.clipboard.writeText(
-                    `codex://plugins/remctl@remctl-local/app/open_workspace?path=${encodeURIComponent("/reminder/" + item.objectUUID)}`,
+                    workspaceLink(`/reminder/${item.objectUUID || item.id}`),
                   )
                 }
               >

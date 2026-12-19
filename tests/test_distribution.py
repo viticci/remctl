@@ -50,7 +50,7 @@ class PluginLauncherTests(unittest.TestCase):
                 self.fake_cli(Path(directory) / "bin/remctl", "home-bin")
                 result = self.run_launcher(config, directory)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, "home-bin mcp\n")
+                self.assertEqual(result.stdout, "home-bin mcp\nhome-bin serve\n")
 
     def test_launcher_finds_a_local_bin_install(self):
         # install.sh with REMCTL_BIN_DIR=~/.local/bin, the other common layout.
@@ -59,7 +59,7 @@ class PluginLauncherTests(unittest.TestCase):
                 self.fake_cli(Path(directory) / ".local/bin/remctl", "local-bin")
                 result = self.run_launcher(self.launcher(relative), directory)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(result.stdout, "local-bin mcp\n")
+                self.assertEqual(result.stdout, "local-bin mcp\nlocal-bin serve\n")
 
     def test_launcher_prefers_remctl_bin_dir_then_path(self):
         for relative in self.LAUNCHERS:
@@ -69,11 +69,11 @@ class PluginLauncherTests(unittest.TestCase):
                 self.fake_cli(home / "bin/remctl", "home-bin")
                 self.fake_cli(home / "custom dir/remctl", "custom")
                 result = self.run_launcher(config, home, extra={"REMCTL_BIN_DIR": str(home / "custom dir")})
-                self.assertEqual(result.stdout, "custom mcp\n")
+                self.assertEqual(result.stdout, "custom mcp\ncustom serve\n")
                 (home / "bin/remctl").unlink()
                 self.fake_cli(home / "elsewhere/remctl", "on-path")
                 result = self.run_launcher(config, home, path=f"{home / 'elsewhere'}:/usr/bin:/bin")
-                self.assertEqual(result.stdout, "on-path mcp\n")
+                self.assertEqual(result.stdout, "on-path mcp\non-path serve\n")
 
     def test_launcher_explains_a_missing_install(self):
         for relative in self.LAUNCHERS:

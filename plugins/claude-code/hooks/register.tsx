@@ -30,7 +30,7 @@ type Group = { name: string; color: string; order: number; rows: Row[] }
 const PANE = 'remctl-today'
 const DISPLAYS = ['band', 'compact', 'status', 'pane only'] as const
 // This plugin's server, as .mcp.json names it; also the name
-// `remctl mcp install --client claude-code` gives a server it adds by hand.
+// `remctl mcp install claude-code` gives a server it adds by hand.
 const SERVER = 'remctl'
 // RemCTL tools that change reminders: when Claude calls one, re-read.
 const WRITES =

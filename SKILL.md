@@ -65,19 +65,19 @@ Read `access.effective`. Ready means `route: "capabilityHost"`, `ready: true`, `
 Connect AI apps:
 
 ```bash
-remctl mcp install --client claude-code      # claude mcp add
-remctl mcp install --client codex            # codex mcp add
-remctl mcp install --client claude-desktop   # Claude Desktop and Cowork; the user must restart Claude
-remctl mcp install --client tailscale        # HTTPS endpoint for the user's other tailnet devices
+remctl mcp install claude-code      # claude mcp add
+remctl mcp install codex            # codex mcp add
+remctl mcp install claude-desktop   # Claude Desktop and Cowork; the user must restart Claude
+remctl mcp install tailscale        # HTTPS endpoint for the user's other tailnet devices
 remctl mcp status
 remctl mcp config --format tailscale         # commands for another device; the token stays in its Keychain
 ```
 
 The tailnet token can read and change the user's reminders. Print it with `remctl mcp token` only when the user asks, and never write it into a command, shell file, config file, or chat. The user saves it on the other device with `security add-generic-password -U -a remctl -s remctl-mcp-token -w`, which prompts for it.
 
-The Codex plugin provides its own RemCTL connection, and `remctl mcp install` leaves Codex to it. A connection left by an older install hides the plugin's sidebar entry; `remctl doctor` reports it as a duplicate, and `remctl mcp remove --client codex` removes it. The user then restarts Codex. See [docs/desktop-plugin.md](docs/desktop-plugin.md).
+The Codex plugin provides its own RemCTL connection, and `remctl mcp install` leaves Codex to it. A connection left by an older install hides the plugin's sidebar entry; `remctl doctor` reports it as a duplicate, and `remctl mcp uninstall codex` removes it. The user then restarts Codex. See [docs/desktop-plugin.md](docs/desktop-plugin.md).
 
-The Claude Code plugin (`remctl@remctl`) also provides its own connection, so its tools are named `mcp__plugin_remctl_remctl__<tool>`. `remctl mcp install` leaves Claude Code to it too. `remctl doctor` reports an older connection as a duplicate, and `remctl mcp remove --client claude-code` removes it. See [README.md](README.md#use-it-in-claude-code).
+The Claude Code plugin (`remctl@remctl`) also provides its own connection, so its tools are named `mcp__plugin_remctl_remctl__<tool>`. `remctl mcp install` leaves Claude Code to it too. `remctl doctor` reports an older connection as a duplicate, and `remctl mcp uninstall claude-code` removes it. See [README.md](README.md#use-it-in-claude-code).
 
 Upgrades keep the install's signing route: `git pull && ./install.sh --from-source` for a build from source (including 2.0 prereleases signed with an Apple Development certificate), or the new release's 'Install RemCTL' (or `./install.sh`) for the download. The installer refuses a signing change without `--migrate-signing`; do not add that flag unless the user asks to switch, because it means granting Full Disk Access again. From 1.7.1, the installer asks in Terminal before replacing the old files; without a terminal it needs `--adopt-existing-install` once. Then run `doctor`. Run `onboard` again only when `doctor` reports a permission problem. Do not copy or re-sign the host app by hand, and do not reset macOS privacy records as a routine fix. Never grant Full Disk Access, Reminders, or Automation to Terminal, Python, Hermes, Codex, or Claude; only the host needs them.
 

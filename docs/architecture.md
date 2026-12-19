@@ -104,7 +104,7 @@ Private rich web URLs must resolve to public `http` or `https` hosts, or to `198
 
 ## The MCP server
 
-`remctl_mcp.py` is a Model Context Protocol server with no dependencies beyond the standard library. `remctl mcp` runs it over stdio; `remctl mcp serve --http` runs it as a Streamable HTTP endpoint on the loopback interface.
+`remctl_mcp.py` is a Model Context Protocol server with no dependencies beyond the standard library. `remctl mcp serve` runs it over stdio; `remctl mcp serve --http` runs it as a Streamable HTTP endpoint on the loopback interface.
 
 Both transports use the same handler: `MCPServer.handle_message` takes one JSON-RPC message and returns the response. It implements the 2026-07-28 revision (per-request `_meta`, `server/discover`, `resultType`, cache hints) and the `initialize` handshake of 2025-11-25 through 2024-11-05. A request that carries the modern `_meta` fields is served statelessly; an `initialize` selects legacy semantics for that process (stdio) or that `Mcp-Session-Id` (HTTP).
 
@@ -118,7 +118,7 @@ The Skills extension (`io.modelcontextprotocol/skills`) serves one skill, `skill
 
 With `REMCTL_PLUGIN=1`, `remctl_plugin.py` adds the Codex workspace: a single built page, `remctl_workspace.html`, served under a content-hashed `ui://remctl/workspace-<hash>.html` URI, plus app-only tools that read snapshots through the hosted `workspace` command (`remctl_workspace.py`). `remctl_events.py` implements MCP Events: while subscriptions exist, the MCP process polls the host for net changes and delivers signed webhooks. Events are advertised in every mode but hidden in the workspace until a client can subscribe; see [the Events notes](notes/events-2026-09-30.md).
 
-The HTTP endpoint requires `Authorization: Bearer <token>`, validates `Origin` and `Host` against loopback and the Mac's Tailscale identity, mirrors the modern headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) against the body, creates `Mcp-Session-Id` values for legacy clients, and answers `GET /health` without a token. `remctl mcp install --client tailscale` stores the token in `~/.config/remctl/mcp-http.json`, installs the `net.macstories.remctl.mcp-http` LaunchAgent, and runs `tailscale serve` so Tailscale provides HTTPS and the network boundary. [mcp.md](mcp.md) documents the tools and the setup.
+The HTTP endpoint requires `Authorization: Bearer <token>`, validates `Origin` and `Host` against loopback and the Mac's Tailscale identity, mirrors the modern headers (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`) against the body, creates `Mcp-Session-Id` values for legacy clients, and answers `GET /health` without a token. `remctl mcp install tailscale` stores the token in `~/.config/remctl/mcp-http.json`, installs the `net.macstories.remctl.mcp-http` LaunchAgent, and runs `tailscale serve` so Tailscale provides HTTPS and the network boundary. [mcp.md](mcp.md) documents the tools and the setup.
 
 HTTP checks authentication before reading a body and closes rejected connections. It accepts one nonnegative `Content-Length`, up to 4 MiB, and does not accept transfer encoding. It allows 32 open connections and 256 legacy sessions; sessions expire after an hour without activity. An expired session gets HTTP 404 and must initialize again. Installation reloads an already-loaded HTTP service after publishing and checks its new process and health response.
 
@@ -174,7 +174,7 @@ REMCTL_IMAGES=1
 REMCTL_IMAGE_MODE=kitty|iterm2|halfblock|none
 REMCTL_IMAGE_WIDTH=32
 REMCTL_MCP_DEBUG=1
-REMCTL_PLUGIN=1                                # Codex plugin mode for remctl mcp
+REMCTL_PLUGIN=1                                # Codex plugin mode for remctl mcp serve
 NO_COLOR=1
 ```
 
