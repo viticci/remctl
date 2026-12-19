@@ -414,6 +414,17 @@ class PrebuiltInstallTests(unittest.TestCase):
             self.assertEqual(result.returncode, 77, result.stderr)
             self.assertIn("administrator authorization", result.stderr)
             self.assertFalse(destination.exists())
+            # A dry run reports the password the install would ask for, and an
+            # unattended one exits 77 instead of prompting (#94).
+            self.app = app
+            reported = self.install("--dry-run")
+            self.assertEqual(reported.returncode, 0, reported.stdout + reported.stderr)
+            self.assertIn("would ask for an administrator password", reported.stdout)
+            unattended = self.install("--dry-run", "--non-interactive")
+            self.assertEqual(unattended.returncode, 77, unattended.stdout + unattended.stderr)
+            self.assertIn("--non-interactive never asks", unattended.stderr)
+            self.assertFalse(destination.exists())
+            self.assertFalse((self.root / "bin/remctl").exists())
             entries = json.loads(manifest.read_bytes())
             file_entry = next(entry for entry in entries.values() if entry["type"] == "file")
             file_entry["sha256"] = "0" * 64
@@ -434,6 +445,14 @@ class PrebuiltInstallTests(unittest.TestCase):
         result = subprocess.run([str(self.app / "Contents/MacOS/RemCTL Capability Host"), "--install-python-runtime"], capture_output=True, text=True, timeout=30)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("already installed", result.stdout)
+
+    def test_release_must_match_the_app(self):
+        version = json.loads((self.app / "Contents/Resources/distribution.json").read_text())["version"]
+        wrong = self.install("--dry-run", "--release", "0.0.1")
+        self.assertEqual(wrong.returncode, 1)
+        self.assertIn(f"This app is RemCTL {version}, not the requested 0.0.1.", wrong.stderr)
+        right = self.install("--dry-run", "--release", version)
+        self.assertEqual(right.returncode, 0, right.stdout + right.stderr)
 
     def test_signing_migration_requires_explicit_choice(self):
         installed = self.install()

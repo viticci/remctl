@@ -157,6 +157,20 @@ After an upgrade:
 - If the Tailscale endpoint is running, the installer restarts it and checks that it's healthy. If that fails, run `remctl mcp status` and repair it with `remctl mcp install tailscale`.
 - Codex plugin users should refresh the plugin. See [Updating the plugin](desktop-plugin.md#update).
 
+### Unattended updates
+
+A scheduled job can update RemCTL from a checkout with nobody at the keyboard:
+
+```bash
+./install.sh --non-interactive --release 2.9.0
+```
+
+- `--non-interactive` never prompts and never runs `sudo`. The only step that can need a password is installing a protected Python that the Mac doesn't have yet. Releases often share one, so most updates need none. When an update does need one, the installer stops before changing anything and exits with status 77. Run the installer once in Terminal to enter the password. It also stops, instead of asking, when an older install's files need confirming, and it skips `--bootstrap`'s onboarding.
+- `--dry-run --non-interactive` answers the same question without installing: status 0 means the update needs no password, and 77 means it does. A plain `--dry-run` says which it is and exits 0.
+- `--release VERSION` downloads exactly that release instead of the latest, so the job installs the version you reviewed. With `--prebuilt`, it checks that the app is that version instead.
+
+Any other nonzero status is a failure. The installer restores the previous version when an install fails, so a failed run never leaves RemCTL half-installed.
+
 ### Upgrading from 1.7.1
 
 RemCTL 1.7.1 had no Capability Host and didn't record which files it installed. The installer recognizes the exact files 1.7.1 shipped and asks before replacing them. Open 'Install RemCTL' from the download, or run this from your checkout:
@@ -239,9 +253,9 @@ Don't copy files by hand. That skips the signed host, the protected Python, the 
 
 ### How the installer protects you
 
-The installer builds and verifies a complete new copy before it replaces anything. It records every file it owns, and the commands folder it used, in `.remctl-install-manifest.json` in the client folder, refuses to overwrite files it doesn't recognize, and restores the previous version if anything fails, including starting the service. `--dry-run` builds and verifies without installing anything; it doesn't check permissions.
+The installer builds and verifies a complete new copy before it replaces anything. It records every file it owns, and the commands folder it used, in `.remctl-install-manifest.json` in the client folder, refuses to overwrite files it doesn't recognize, and restores the previous version if anything fails, including starting the service. `--dry-run` builds and verifies without installing anything, and says whether the real install would ask for your password; it doesn't check macOS permissions.
 
-The protected Python is part of the same protection. The host only runs a Python whose every file matches a signed manifest, is owned by the system, and can't be changed by your user account. If that exact copy is already installed, the installer reuses it without asking for your password. If it's missing, the installer asks for your password through `sudo` (RemCTL never stores it). If it's damaged, the installer stops instead of asking. It never touches a system or Homebrew Python, and older copies stay in place for other installs that use them.
+The protected Python is part of the same protection. The host only runs a Python whose every file matches a signed manifest, is owned by the system, and can't be changed by your user account. If that exact copy is already installed, the installer reuses it without asking for your password. If it's missing, the installer asks for your password through `sudo` (RemCTL never stores it), or with `--non-interactive` stops and exits with status 77. If it's damaged, the installer stops instead of asking. It never touches a system or Homebrew Python, and older copies stay in place for other installs that use them.
 
 Maintainers can still point the legacy developer installer at an existing protected Python 3.13+ with `REMCTL_CAPABILITY_PYTHON`. It must be owned by root, not group- or world-writable, and have no ACLs. Normal installs don't need this. Some python.org installers leave the version folder group-writable; if the installer reports that, remove group write from that exact version tree (for example, `sudo chmod -R g-w /Library/Frameworks/Python.framework/Versions/3.13`) and check again after every Python update. Don't do this to Homebrew or other shared folders.
 

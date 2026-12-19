@@ -24,6 +24,11 @@
 - Codex chats now get RemCTL's tools. Codex hides a plugin's tools once they pass a size limit it shares with other plugins such as NotesCTL, so chats often had none, and the agent guessed list IDs from memory. In Codex the server now sends one short sentence of instructions and leaves the rest to the plugin's skill, and the longest tool descriptions are shorter. Together the tools take about half the space they did.
 - Updated `@openai/mcp-extensions` to 0.3.0.
 
+### Installer
+
+- Unattended updates (#94). `--non-interactive` never prompts or runs `sudo`: if the release's protected Python is new to the Mac and needs a password, the installer stops before changing anything and exits with status 77. `--dry-run` now says whether the real install would ask for a password, and with `--non-interactive` it exits 77 when it would. `--release 2.9.0` downloads that exact release instead of the latest, and with `--prebuilt` it checks the app's version. See [Unattended updates](docs/installation.md#unattended-updates).
+- Installing a downloaded release no longer leaves a copy of its disk image, about 40 MB, in the Trash.
+
 ## 2.9.0 — 2026-12-15
 
 ### New

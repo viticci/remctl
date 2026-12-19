@@ -14,6 +14,8 @@ FROM_SOURCE=0
 ALLOW_LOCAL_BUILD=0
 MIGRATE_SIGNING=0
 BUILD_OUTPUT=""
+NON_INTERACTIVE=0
+RELEASE_VERSION=""
 
 usage() {
     cat <<'EOF'
@@ -22,12 +24,16 @@ Usage: ./install.sh [options]
 Options:
   --from-source               Build for free with a persistent local certificate
   --prebuilt APP              Install an already-built Capability Host app
+  --release VERSION           Download exactly this release (for example 2.9.0), not the latest
   --allow-local-build         Accept an explicitly selected local development build
   --migrate-signing           Allow an identity change; permissions may need onboarding
   --build-output DIRECTORY   Choose the new source-build output directory
   --bootstrap                 Create config and start guided setup in an interactive terminal
   --doctor                    Run `remctl doctor` after an authorized upgrade/reinstall
-  --dry-run                   Build and verify without publishing or starting the service
+  --dry-run                   Build and verify without publishing or starting the service,
+                              and say whether the real install would ask for a password
+  --non-interactive           Never prompt or call sudo; exit 77, changing nothing, if a
+                              password is needed (with --dry-run, exit 77 if it would be)
   --adopt-existing-install    Adopt exact 1.7.1 without asking, or a reviewed prerelease host
   --shell-completions SHELL   Install completions for auto, zsh, bash, fish, or none (default: auto)
   -h, --help                  Show this help text
@@ -51,6 +57,11 @@ Line Tools but no Apple account or paid membership. Both include Python and ask
 for an administrator password to install its protected copy under /Library/RemCTL.
 The installer verifies the complete app before replacing the previous generation.
 
+For scheduled updates, add --non-interactive. If the release's protected Python
+is new to this Mac, it stops before changing anything and exits with status 77;
+run the installer once in Terminal to enter the password. --dry-run
+--non-interactive gives the same answer without installing.
+
 In Terminal, the installer offers to upgrade an exact RemCTL 1.7.1 in place, or
 to move an older install's files to the Trash. Use --adopt-existing-install to
 upgrade 1.7.1 without a terminal, or to adopt a 2.0 prerelease host after you
@@ -69,6 +80,8 @@ while [[ $# -gt 0 ]]; do
         --bootstrap) BOOTSTRAP=1; shift ;;
         --doctor) RUN_DOCTOR=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
+        --non-interactive) NON_INTERACTIVE=1; shift ;;
+        --release) [[ $# -ge 2 ]] || { echo "Missing release version" >&2; exit 2; }; RELEASE_VERSION="$2"; shift 2 ;;
         --adopt-existing-install) ADOPT_EXISTING=1; shift ;;
         --shell-completions)
             [[ $# -ge 2 ]] || { echo "Missing value for --shell-completions" >&2; exit 2; }
@@ -82,6 +95,14 @@ if [[ "$BOOTSTRAP" == "1" && "$RUN_DOCTOR" == "1" ]]; then
     exit 2
 fi
 case "$COMPLETION_SHELL" in auto|zsh|bash|fish|none) ;; *) echo "Invalid completion shell: $COMPLETION_SHELL" >&2; exit 2 ;; esac
+if [[ -n "$RELEASE_VERSION" && ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Invalid release version: $RELEASE_VERSION (use a version such as 2.9.0)" >&2
+    exit 2
+fi
+if [[ -n "$RELEASE_VERSION" && "$FROM_SOURCE" == "1" ]]; then
+    echo "--release installs a downloaded release; to build one yourself, check out its tag and use --from-source." >&2
+    exit 2
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 LAUNCH_AGENT_DIR="${REMCTL_LAUNCH_AGENT_DIR:-$HOME/Library/LaunchAgents}"
@@ -199,6 +220,7 @@ fi
 if [[ -z "$PREBUILT_APP" && "$SKIP_LAUNCHSERVICES" != "1" && -z "${REMCTL_CAPABILITY_PYTHON:-}" ]]; then
     exec "$SCRIPT_DIR/scripts/download_release.sh" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
 fi
+[[ -z "$RELEASE_VERSION" || -n "$PREBUILT_APP" ]] || fail "--release downloads a release, so it can't be combined with REMCTL_CAPABILITY_PYTHON or a test install."
 PREBUILT_COPY=""
 if [[ -n "$PREBUILT_APP" ]]; then
     PREBUILT_APP="$(cd "$PREBUILT_APP" && pwd -P)"
@@ -220,20 +242,37 @@ if [[ -n "$PREBUILT_APP" ]]; then
     distribution="$PREBUILT_APP/Contents/Resources/distribution.json"
     [[ "$(/usr/bin/plutil -extract format raw "$distribution")" == "1" ]] || fail "Unsupported distribution format."
     [[ "$(/usr/bin/plutil -extract architecture raw "$distribution")" == "$NATIVE_ARCH" ]] || fail "Release architecture mismatch."
+    if [[ -n "$RELEASE_VERSION" ]]; then
+        app_version="$(/usr/bin/plutil -extract version raw "$distribution")"
+        [[ "$app_version" == "$RELEASE_VERSION" ]] || fail "This app is RemCTL $app_version, not the requested $RELEASE_VERSION."
+    fi
     CAPABILITY_PYTHON="$(cat "$PREBUILT_APP/Contents/Resources/remctl-capability-python-path")"
     [[ "$CAPABILITY_PYTHON" =~ ^/Library/RemCTL/Python/[0-9a-f]{64}/bin/python3\.13$ ]] || fail "Unexpected protected Python path."
-    if [[ "$DRY_RUN" == "1" || "$SKIP_LAUNCHSERVICES" == "1" ]]; then
-        CAPABILITY_PYTHON="$PREBUILT_APP/Contents/Resources/Python/bin/python3.13"
-    else
-        # The signed host can verify and reuse an existing protected runtime
-        # without elevation. Only a missing runtime needs administrator access.
-        if runtime_result="$("$PREBUILT_APP/Contents/MacOS/RemCTL Capability Host" --install-python-runtime 2>&1)"; then
+    host_binary="$PREBUILT_APP/Contents/MacOS/RemCTL Capability Host"
+    if [[ "$DRY_RUN" == "1" && "$(id -u)" == "0" ]]; then
+        # As root the host's runtime step installs, and a dry run changes nothing.
+        echo "Dry run: running as root, so the protected Python runtime would install without a password."
+    elif [[ "$DRY_RUN" == "1" || "$SKIP_LAUNCHSERVICES" != "1" ]]; then
+        # The signed host verifies and reuses an installed runtime without
+        # elevation. As this user it changes nothing, and exits 77 when the
+        # runtime is new to this Mac, because only an administrator can add one.
+        if runtime_result="$("$host_binary" --install-python-runtime 2>&1)"; then
             printf '%s\n' "$runtime_result"
         else
             runtime_status=$?
             [[ "$runtime_status" == "77" ]] || fail "$runtime_result"
-            /usr/bin/sudo "$PREBUILT_APP/Contents/MacOS/RemCTL Capability Host" --install-python-runtime
+            if [[ "$NON_INTERACTIVE" == "1" ]]; then
+                echo -e "${RED}ERROR:${RESET} Nothing was changed. This release's protected Python is new to this Mac, and installing it needs an administrator password, which --non-interactive never asks for. Run the installer once in Terminal." >&2
+                exit 77
+            elif [[ "$DRY_RUN" == "1" ]]; then
+                echo "Dry run: this release's protected Python is new to this Mac, so installing it would ask for an administrator password."
+            else
+                /usr/bin/sudo "$host_binary" --install-python-runtime
+            fi
         fi
+    fi
+    if [[ "$DRY_RUN" == "1" || "$SKIP_LAUNCHSERVICES" == "1" ]]; then
+        CAPABILITY_PYTHON="$PREBUILT_APP/Contents/Resources/Python/bin/python3.13"
     fi
     REMCTL_CAPABILITY_PYTHON="$CAPABILITY_PYTHON"
 else
@@ -952,7 +991,7 @@ resolve_legacy_install() {
     if [[ "$status" == "3" ]]; then
         echo -e "${YELLOW}RemCTL 1.7.1 is installed in $BIN_DIR.${RESET} This replaces it with RemCTL ${new_version:-2}. Your settings stay."
         [[ "$DRY_RUN" != "1" ]] || { echo "Dry run: it would be upgraded in place."; return 0; }
-        [[ -t 0 && -t 1 ]] || fail "Nothing was changed. Run the installer in Terminal to confirm, or add --adopt-existing-install."
+        [[ "$NON_INTERACTIVE" != "1" && -t 0 && -t 1 ]] || fail "Nothing was changed. Run the installer in Terminal to confirm, or add --adopt-existing-install."
         read -r -p "Upgrade it? [Y/n] " answer || answer=n
         [[ -z "$answer" || "$answer" =~ ^[Yy] ]] || fail "Nothing was changed."
         ADOPT_EXISTING=1
@@ -965,7 +1004,7 @@ resolve_legacy_install() {
     fi
     echo "  $listed"
     [[ "$DRY_RUN" != "1" ]] || { echo "Dry run: they would be moved to the Trash."; return 0; }
-    [[ -t 0 && -t 1 ]] || fail "Nothing was changed. Run the installer in Terminal to move these files to the Trash, or move them out of their folders yourself."
+    [[ "$NON_INTERACTIVE" != "1" && -t 0 && -t 1 ]] || fail "Nothing was changed. Run the installer in Terminal to move these files to the Trash, or move them out of their folders yourself."
     read -r -p "Move them to the Trash and install RemCTL ${new_version:-2}? Your settings stay. [y/N] " answer || answer=n
     [[ "$answer" =~ ^[Yy] ]] || fail "Nothing was changed."
     local target
@@ -1238,7 +1277,7 @@ if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then echo -e "${YELLOW}Add $BIN_DIR to PAT
 if [[ "$OLD_LAYOUT_RETIRED" == "1" ]]; then
     echo -e "${YELLOW}RemCTL's files moved out of $BIN_DIR. Quit and reopen Claude Desktop, Codex, and any Claude Code sessions that were open during this upgrade; until then, RemCTL's reminder cards won't load there.${RESET}"
 fi
-if [[ "$BOOTSTRAP" == "1" && "$CAPABILITY_SIMULATION" != "1" && -t 0 && -t 1 ]]; then
+if [[ "$BOOTSTRAP" == "1" && "$CAPABILITY_SIMULATION" != "1" && "$NON_INTERACTIVE" != "1" && -t 0 && -t 1 ]]; then
     echo "Starting guided setup..."
     if ! PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/remctl" onboard; then
         echo "RemCTL is installed. Finish the reported permission steps, then run '$BIN_DIR/remctl doctor'."
