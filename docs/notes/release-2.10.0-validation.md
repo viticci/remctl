@@ -50,3 +50,9 @@ The runtime ID matches 2.9.0's, so updating from 2.9.0 doesn't ask for an admini
 ## Coverage limits
 
 The disk image's own installer wasn't run; the same notarized app was installed with `--prebuilt`. PROLED was updated from source, not from the release.
+
+## Publication
+
+Published on December 19, 2026. The `v2.10.0` tag points to commit `3d38025`, which adds the release notes and this validation on top of the build commit `7dedf68`; the disk image was built from `7dedf68`. The [public release](https://github.com/viticci/remctl/releases/tag/v2.10.0) is the latest release, not a draft or prerelease. The disk image was downloaded without authentication through the `latest` URL: its bytes, GitHub's asset digest, and SHA-256 (`c5fe9be32ea1775dcf2b225acbdf565c9ac836aac71608497816f7c44abd1cca`) match the verified build, its stapled ticket validates, and a quarantined copy passes Gatekeeper as Notarized Developer ID. `scripts/download_release.sh --dry-run` also verified it. Issues #93 and #94 were closed with links to the release.
+
+The Raycast Store update (new icon, screenshots, and changelog) is [raycast/extensions#35550](https://github.com/raycast/extensions/pull/35550), waiting for Raycast's review.
