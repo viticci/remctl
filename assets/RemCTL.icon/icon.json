@@ -1,8 +1,8 @@
 {
   "fill": {
     "linear-gradient": [
-      "srgb:0.82353,0.96863,0.90196,1.00000",
-      "srgb:0.12157,0.68235,0.56078,1.00000"
+      "srgb:0.16471,0.16471,0.18039,1.00000",
+      "srgb:0.07059,0.07059,0.08235,1.00000"
     ],
     "orientation": {
       "start": {
@@ -13,94 +13,15 @@
         "x": 0.5,
         "y": 1
       }
-    },
-    "fill-specializations": [
-      {
-        "value": {
-          "linear-gradient": [
-            "srgb:0.82353,0.96863,0.90196,1.00000",
-            "srgb:0.12157,0.68235,0.56078,1.00000"
-          ],
-          "orientation": {
-            "start": {
-              "x": 0.5,
-              "y": 0
-            },
-            "stop": {
-              "x": 0.5,
-              "y": 1
-            }
-          }
-        }
-      },
-      {
-        "appearance": "dark",
-        "value": {
-          "linear-gradient": [
-            "srgb:0.05882,0.29020,0.23922,1.00000",
-            "srgb:0.02353,0.14118,0.11373,1.00000"
-          ],
-          "orientation": {
-            "start": {
-              "x": 0.5,
-              "y": 0
-            },
-            "stop": {
-              "x": 0.5,
-              "y": 1
-            }
-          }
-        }
-      }
-    ]
+    }
   },
   "groups": [
     {
-      "name": "Face",
+      "name": "Mark",
       "layers": [
         {
-          "image-name": "face.svg",
-          "name": "face",
-          "glass": false,
-          "fill-specializations": [
-            {
-              "appearance": "tinted",
-              "value": {
-                "solid": "srgb:0.00000,0.00000,0.00000,1.00000"
-              }
-            }
-          ]
-        },
-        {
-          "image-name": "blush.svg",
-          "name": "blush",
-          "glass": false,
-          "opacity-specializations": [
-            {
-              "value": 0.7
-            },
-            {
-              "appearance": "tinted",
-              "value": 0.35
-            }
-          ]
-        }
-      ],
-      "shadow": {
-        "kind": "none",
-        "opacity": 0.5
-      },
-      "translucency": {
-        "enabled": false,
-        "value": 0
-      }
-    },
-    {
-      "name": "Badge",
-      "layers": [
-        {
-          "image-name": "badge.svg",
-          "name": "badge",
+          "image-name": "mark.svg",
+          "name": "mark",
           "glass": false
         }
       ],
@@ -114,23 +35,21 @@
       }
     },
     {
-      "name": "Device",
+      "name": "Glow",
       "layers": [
         {
-          "image-name": "body.svg",
-          "name": "body",
-          "glass": true
+          "image-name": "glow.svg",
+          "name": "glow",
+          "glass": false
         }
       ],
       "shadow": {
-        "kind": "neutral",
-        "opacity": 0.45
+        "kind": "none",
+        "opacity": 0.5
       },
-      "specular": true,
-      "lighting": "individual",
       "translucency": {
-        "enabled": true,
-        "value": 0.25
+        "enabled": false,
+        "value": 0
       }
     }
   ],
