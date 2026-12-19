@@ -9,6 +9,7 @@
 ### MCP
 
 - The MCP commands match NotesCTL, MailCTL, and PhotoCTL. `remctl mcp install` takes app names directly, as in `remctl mcp install codex claude-code`, and `remctl mcp uninstall` disconnects them; `--client` and `remove` still work. Apps are now connected with `remctl mcp serve`. Plain `remctl mcp` still serves when an app launches it, so existing connections keep working, and in Terminal it shows connection status.
+- `remctl mcp uninstall tailscale` works again instead of stopping with an error, and `uninstall` now reports apps as disconnected rather than connected.
 - Apps built on an MCP library older than the 2025-11-25 revision can connect again. RemCTL sent its icon to every app, and those libraries rejected the reply and listed no tools. It now sends the icon only to apps that speak 2025-11-25 or later.
 
 ### Codex plugin

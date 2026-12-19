@@ -1497,6 +1497,21 @@ class CliIntegrationTests(unittest.TestCase):
                 self.remctl.cmd_mcp(parser.parse_args(argv))
         self.assertEqual(calls, [("install", "codex"), ("install", "claude-code"), ("install", "codex"),
                                  ("uninstall", "codex"), ("uninstall", "codex")])
+        # The parser takes any name, because Python before 3.12 rejects an empty list against choices.
+        with mock.patch.object(sys, "stderr", io.StringIO()) as err, self.assertRaises(SystemExit) as exit_:
+            self.remctl.cmd_mcp(parser.parse_args(["mcp", "install", "codexx"]))
+        self.assertEqual(exit_.exception.code, 2)
+        self.assertIn("unknown app codexx", err.getvalue())
+
+    def test_mcp_uninstall_reports_disconnected_apps(self):
+        # remove_tailscale returns no URL, which the install printer needs.
+        out = io.StringIO()
+        with mock.patch.object(sys, "stdout", out):
+            self.remctl.print_mcp_result({"client": "tailscale", "ok": True, "note": "The token stays."}, removed=True)
+            self.remctl.print_mcp_result({"client": "claude-desktop", "ok": True, "path": "/x/desktop.json"}, removed=True)
+        self.assertIn("Your other devices (Tailscale): disconnected", out.getvalue().replace("[OK] ", ""))
+        self.assertIn("Claude Desktop and Cowork: disconnected", out.getvalue())
+        self.assertNotIn("connected\n", out.getvalue().replace("disconnected", ""))
 
     def test_cmd_mcp_bundle_writes_to_the_requested_path(self):
         with tempfile.TemporaryDirectory() as tmp:

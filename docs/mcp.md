@@ -240,7 +240,7 @@ The [Codex plugin](desktop-plugin.md) starts the same server with `REMCTL_PLUGIN
 
 In plugin mode the server instructions are one short sentence that points to the plugin's reminders skill. Codex copies the instructions into every tool it shows the agent, and it hides tools from plugins in this format once they pass 8,000 bytes each or 64,000 bytes shared with other such plugins, such as NotesCTL. Codex also drops every parameter description from a tool whose parameters pass 5,000 bytes, as `update_reminder`'s do, so that tool's own description lists what needs `private`. A test keeps the 21 standard tools under 28,500 bytes; it counts higher than Codex does.
 
-The plugin always launches `$HOME/bin/remctl mcp serve`. See [custom install locations](desktop-plugin.md#custom-install-locations) if RemCTL lives elsewhere.
+The plugin launches `remctl mcp serve` from `$REMCTL_BIN_DIR`, `~/bin`, or `~/.local/bin`, then from `PATH`. See [custom install locations](desktop-plugin.md#custom-install-locations) if RemCTL lives elsewhere.
 
 ## Protocol
 

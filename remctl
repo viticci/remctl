@@ -13527,7 +13527,7 @@ complete -c remctl -n "__fish_use_subcommand" -a setup -d "Install shell complet
 complete -c remctl -n "__fish_use_subcommand" -a permissions -d "Reopen the signed host Full Disk Access guide for repair, or ask for Contacts access"
 complete -c remctl -n "__fish_use_subcommand" -a completion -d "Generate shell completions"
 complete -c remctl -n "__fish_use_subcommand" -a mcp -d "Run or connect the RemCTL MCP server"
-complete -c remctl -n "__fish_seen_subcommand_from mcp" -a "serve install remove status config bundle" -d "MCP action"
+complete -c remctl -n "__fish_seen_subcommand_from mcp" -a "serve install uninstall remove status config token bundle" -d "MCP action"
 complete -c remctl -l images -d "Render image attachments inline"
 complete -c remctl -l image-mode -d "Image rendering protocol" -x -a "kitty iterm2 halfblock none"
 complete -c remctl -l image-width -d "Image render width in cells" -x
@@ -14783,6 +14783,8 @@ def cmd_setup(a):
 
 # ── MCP server and client connections ────────────────────────────────────────
 
+MCP_CLIENTS = ("claude-code", "codex", "claude-desktop", "tailscale", "other", "all")
+
 MCP_CLIENT_LABELS = {
     "claude-code": "Claude Code",
     "codex": "Codex",
@@ -14917,8 +14919,19 @@ def print_tailscale_snippets(snippets, *, indent="      "):
     print(C.dim(f"{indent}Claude Desktop, Hermes, and other clients: remctl mcp config --format tailscale"))
 
 
-def print_mcp_result(result):
+def print_mcp_result(result, *, removed=False):
     label = MCP_CLIENT_LABELS.get(result.get("client"), result.get("client"))
+    if removed:
+        if not result.get("ok"):
+            print(f"[{C.red('FAIL')}] {label}: {result.get('error') or 'failed'}")
+            return
+        print(f"[{C.green('OK')}] {label}: disconnected")
+        for key in ("path", "note"):
+            if result.get(key):
+                print(f"      {C.dim(str(result[key]))}")
+        if result.get("backup"):
+            print(f"      {C.dim('Previous config saved as ' + str(result['backup']))}")
+        return
     if result.get("client") == "tailscale":
         import remctl_mcp
 
@@ -15137,6 +15150,10 @@ def cmd_mcp(a):
     json_mode = getattr(a, "json", False)
     if action in ("install", "uninstall"):
         clients = list(dict.fromkeys([*(getattr(a, "clients", None) or []), *(getattr(a, "client", None) or [])]))
+        unknown = [client for client in clients if client not in MCP_CLIENTS]
+        if unknown:
+            print(f"remctl mcp {action}: unknown app {', '.join(unknown)} (choose from {', '.join(MCP_CLIENTS)})", file=sys.stderr)
+            sys.exit(2)
         if not clients or "all" in clients:
             detected = [client["id"] for client in remctl_mcp.detect_clients() if client["installed"]]
             clients = [client for client in clients if client != "all"] + [client for client in detected if client not in clients]
@@ -15157,7 +15174,7 @@ def cmd_mcp(a):
         else:
             print(C.bold("RemCTL MCP " + action))
             for result in results:
-                print_mcp_result(result)
+                print_mcp_result(result, removed=action == "uninstall")
             if action == "install" and any(result.get("client") == "claude-desktop" and result.get("ok") for result in results):
                 print(C.dim("Prefer a one-click install? `remctl mcp bundle --open` builds a desktop extension for Claude Desktop."))
         if not all(result.get("ok") for result in results):
@@ -16507,15 +16524,16 @@ def build_parser():
     s.add_argument("--http", action="store_true", help="Serve Streamable HTTP on 127.0.0.1 with the bearer token from mcp-http.json")
     s.add_argument("--port", type=int, help="HTTP port (default: the configured port, 7362 on first use)")
     s.add_argument("--host", help=argparse.SUPPRESS)
-    mcp_clients = ["claude-code", "codex", "claude-desktop", "tailscale", "other", "all"]
+    mcp_clients = list(MCP_CLIENTS)
     s = msub.add_parser("install", help="Connect RemCTL to AI apps without editing config files by hand")
-    s.add_argument("clients", nargs="*", choices=mcp_clients, metavar="CLIENT", help=f"Apps to connect: {', '.join(mcp_clients)}; default: every detected app on this Mac (tailscale only when named)")
+    # No choices: before Python 3.12, argparse rejects an empty list against them. cmd_mcp checks the names.
+    s.add_argument("clients", nargs="*", metavar="CLIENT", help=f"Apps to connect: {', '.join(mcp_clients)}; default: every detected app on this Mac (tailscale only when named)")
     s.add_argument("--client", action="append", choices=mcp_clients, help=argparse.SUPPRESS)
     s.add_argument("--scope", choices=["user", "local", "project"], default="user", help="Claude Code scope (default: user)")
     s.add_argument("--port", type=int, help="HTTP port for tailscale (default 7362)")
     js(s)
     s = msub.add_parser("uninstall", aliases=["remove"], help="Disconnect RemCTL from AI apps")
-    s.add_argument("clients", nargs="*", choices=mcp_clients, metavar="CLIENT", help="Apps to disconnect; default: every detected app")
+    s.add_argument("clients", nargs="*", metavar="CLIENT", help="Apps to disconnect; default: every detected app")
     s.add_argument("--client", action="append", choices=mcp_clients, help=argparse.SUPPRESS)
     s.add_argument("--scope", choices=["user", "local", "project"], default="user", help="Claude Code scope (default: user)")
     js(s)
