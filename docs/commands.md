@@ -355,7 +355,7 @@ remctl group-edit "Writing" --private --move-list-id 137 --last
 remctl group-delete "Drafts" --private --force
 ```
 
-`groups` and `group-info` report active, completed, and total reminder counts per child list. `show <group> --format table` prints one table per child list; with `--completed` the date column shows completion times. Group writes are private and move only list containers; reminders stay where they are. `group-delete` detaches the child lists first, then removes the empty group. Verify with `group-info --json`, `lists --json`, or `show <group> --json`.
+`groups` and `group-info` report active, completed, and total reminder counts per child list. `show <group> --json` returns the same rows as `show <list> --json`, with `list` as the name of each reminder's list. Each row also has `listDetails` (that list's `id`, `title`, `objectUUID`, and [links](#links)) and `group` (`id`, `title`, `objectUUID`). `show <group> --format table` prints one table per child list; with `--completed` the date column shows completion times. Group writes are private and move only list containers; reminders stay where they are. `group-delete` detaches the child lists first, then removes the empty group. Verify with `group-info --json`, `lists --json`, or `show <group> --json`.
 
 ## Smart lists
 

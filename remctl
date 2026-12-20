@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""remctl — Power-user Reminders CLI v2.10.1
+"""remctl — Power-user Reminders CLI v2.10.2
 
 Normal installed commands run through the signed RemCTL Capability Host, which
 owns database, Reminders, and Automation access. The client supports Python
@@ -68,7 +68,7 @@ try:
 except ImportError:
     _cal = None
 
-VERSION = "2.10.1"
+VERSION = "2.10.2"
 PRIVATE_PROTOCOL_VERSION = 2
 RECOVERY_PRIVATE_PROTOCOL_VERSION = 3
 SMART_LIST_SECTION_PRIVATE_PROTOCOL_VERSION = 4
@@ -7310,6 +7310,35 @@ def host_permissions_unverified(status):
     ]
 
 
+def host_error_detail(status):
+    """The error message a host status reports, or None."""
+
+    error = status.get("error") if isinstance(status, dict) else None
+    return error.get("message") if isinstance(error, dict) else error
+
+
+def host_settling_permissions(status):
+    """Permissions a host has yet to verify, or [] when something else is wrong.
+
+    fullReady also covers a refused grant, an incompatible private helper and a
+    missing bridge. An unverified permission is the one cause that clears
+    itself, so it must not read as a broken install.
+    """
+
+    return [] if host_error_detail(status) else host_permissions_unverified(status)
+
+
+def capability_host_readiness_label(status):
+    """Doctor's one-line host state: full ready, ready with checks pending, or not ready."""
+
+    if status.get("fullReady"):
+        return "full ready"
+    unverified = host_settling_permissions(status)
+    if unverified and status.get("ready"):
+        return f"ready; {' and '.join(name.capitalize() for name in unverified)} not verified"
+    return "not ready"
+
+
 # macOS answers an Automation check only while Reminders is open, and the host
 # keeps the answer once it has one. After a reboot or an upgrade nothing opens
 # Reminders, so waiting never clears the warning (#90).
@@ -9768,7 +9797,9 @@ def cmd_show_group(a, db, group_ref):
             section = memberships_by_list.get(list_pk, {}).get(item["ZCKIDENTIFIER"])
             item_payload = to_dict(item, db, section=section, _sc=sc, _ht=ht, _att=att)
             if child:
-                item_payload["list"] = list_group_stub(child)
+                # `list` stays the list's name, as in `show <list>`, so scripts
+                # get one shape for both (#95). The list's id and links go here.
+                item_payload["listDetails"] = list_group_stub(child)
                 group_payload = {
                     "id": group_ref["id"],
                     "title": group_ref["title"],
@@ -14351,13 +14382,9 @@ def gather_doctor_checks(capability_host=None):
         effective_ready = direct_database_ready
     elif host_effective:
         full_ready = bool(host_status.get("fullReady"))
-        error = host_status.get("error")
-        error_detail = error.get("message") if isinstance(error, dict) else error
-        # fullReady also covers a refused grant, an incompatible private helper
-        # and a missing bridge. An unverified permission is the one cause that
-        # clears itself, so it must not read as a broken install.
-        unverified = host_permissions_unverified(host_status)
-        settling = bool(unverified) and not error_detail
+        error_detail = host_error_detail(host_status)
+        unverified = host_settling_permissions(host_status)
+        settling = bool(unverified)
         if full_ready:
             add("capability_host", "ok", "Signed Capability Host is ready for full RemCTL execution.")
         elif settling:
@@ -14468,7 +14495,7 @@ def cmd_doctor(a):
         socket_status = capability_host.get("socket") if isinstance(capability_host.get("socket"), dict) else {}
         print(
             "Capability Host: "
-            f"{'full ready' if capability_host.get('fullReady') else 'not ready'}; "
+            f"{capability_host_readiness_label(capability_host)}; "
             f"protocol {capability_host.get('protocolVersion') or '?'}"
             f"/{capability_host.get('expectedProtocolVersion') or '?'}"
         )

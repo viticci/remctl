@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10.2 — 2026-12-20
+
+### Fixes
+
+- `show <group> --json` reports `list` as the list's name, as `show <list> --json` does. It used to be an object for groups, so a script that read `.list` as text broke when given a group name. The list's `id`, `objectUUID`, and links moved to a new `listDetails` field. Thanks to @Sub-lime-time ([#95](https://github.com/viticci/remctl/issues/95)).
+- `remctl doctor` no longer says "Capability Host: not ready" when the host works and only Automation is unverified, which happens whenever Reminders is closed. The line now says `ready; Automation not verified`, matching the checks below it. Thanks to @Sub-lime-time ([#96](https://github.com/viticci/remctl/issues/96)).
+
 ## 2.10.1 — 2026-12-20
 
 ### Installer

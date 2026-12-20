@@ -53,12 +53,12 @@ def store():
     return db
 
 
-def run(*argv):
+def run(*argv, db=store):
     """Parse argv as the CLI does, run the command on the sample store, and return (exit code, stdout, stderr)."""
     out, err, code = io.StringIO(), io.StringIO(), 0
     args = remctl.parse_cli_args(*remctl.build_parser(), list(argv))
     handler = getattr(remctl, "cmd_" + argv[0].replace("-", "_"))
-    with mock.patch.object(remctl, "open_db", side_effect=store), \
+    with mock.patch.object(remctl, "open_db", side_effect=db), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         try:
             handler(args)
@@ -102,6 +102,32 @@ class ListLinkFieldTests(unittest.TestCase):
                                  preload_indicators=mock.Mock(return_value={})):
             page = json.loads(run("search", "invoice", "--list", "Work", "--limit", "10", "--json")[1])
         self.assertEqual(page["list"], {"id": 3, "title": "Work", **links("UUID-3")})
+
+    def test_show_names_the_list_the_same_way_for_a_list_and_a_group(self):
+        # `show <group>` replaced `list` with an object, so a script reading
+        # `.list` as a string broke when given a group name (#95).
+        def store_with_reminder():
+            db = store()
+            db.execute(
+                "CREATE TABLE ZREMCDREMINDER (Z_PK INTEGER PRIMARY KEY, ZTITLE TEXT, ZNOTES TEXT, "
+                "ZCOMPLETED INTEGER DEFAULT 0, ZFLAGGED INTEGER DEFAULT 0, ZPRIORITY INTEGER DEFAULT 0, "
+                "ZDUEDATE REAL, ZALLDAY INTEGER, ZCOMPLETIONDATE REAL, ZCREATIONDATE REAL, ZPARENTREMINDER INTEGER, "
+                "ZLIST INTEGER, ZICSURL TEXT, ZCKIDENTIFIER TEXT, ZMARKEDFORDELETION INTEGER DEFAULT 0, "
+                "ZACCOUNT INTEGER DEFAULT 1)")
+            for column in ("ZREMINDER2", "ZREMINDER4", "ZURL", "ZFREQUENCY", "ZINTERVAL", "ZOCCURRENCECOUNT", "ZENDDATE", "ZDAYSOFTHEWEEK",
+                           "ZDAYSOFTHEMONTH", "ZMONTHSOFTHEYEAR", "ZDAYSOFTHEYEAR", "ZWEEKSOFTHEYEAR", "ZSETPOSITIONS"):
+                db.execute(f"ALTER TABLE ZREMCDOBJECT ADD COLUMN {column}")
+            db.execute("INSERT INTO ZREMCDREMINDER (Z_PK, ZTITLE, ZLIST, ZCKIDENTIFIER) VALUES (1, 'Draft', 2, 'REM-1')")
+            return db
+
+        with mock.patch.multiple(remctl, preload_extras=mock.Mock(return_value=({1: 0}, {1: []})),
+                                 preload_attachments=mock.Mock(return_value={}),
+                                 preload_indicators=mock.Mock(return_value={})):
+            [from_list] = json.loads(run("show", "Editorial", "--json", db=store_with_reminder)[1])
+            [from_group] = json.loads(run("show", "Writing", "--json", db=store_with_reminder)[1])
+        self.assertEqual((from_list["list"], from_group["list"]), ("Editorial", "Editorial"))
+        self.assertEqual(from_group["listDetails"], {"id": 2, "title": "Editorial", "objectUUID": "UUID-2", **links("UUID-2")})
+        self.assertEqual(from_group["group"], {"id": 1, "title": "Writing", "objectUUID": "UUID-GROUP"})
 
     def test_smart_lists_have_no_list_links(self):
         self.assert_no_links(remctl.smart_list_to_dict({

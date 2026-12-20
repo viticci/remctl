@@ -5950,6 +5950,28 @@ class CliTests(unittest.TestCase):
             self.assertIn("open -g -a Reminders", by_name[name]["fix"])
             self.assertNotIn("on its own", by_name[name]["fix"])
 
+    def test_doctor_header_says_ready_while_only_automation_is_unverified(self):
+        # The header said "not ready" above a check that said the host was
+        # running, which looked like a failed install on a headless Mac (#96).
+        def header(status):
+            with (
+                mock.patch.object(self.remctl, "capability_host_status_settled", return_value=status),
+                mock.patch.object(self.remctl, "capability_host_requested_mode", return_value="auto"),
+                mock.patch.object(self.remctl, "gather_doctor_checks", return_value=[]),
+                mock.patch.object(self.remctl, "doctor_execution_context", return_value={}),
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+            ):
+                self.remctl.cmd_doctor(SimpleNamespace(json=False, for_agent=False))
+            return next(line for line in stdout.getvalue().splitlines() if line.startswith("Capability Host: "))
+
+        verified = {"reminders": "authorized", "automation": "authorized"}
+        self.assertEqual(header({**self._warming_host_status(**verified), "fullReady": True}),
+                         "Capability Host: full ready; protocol 2/2")
+        self.assertEqual(header(self._warming_host_status(reminders="authorized", automation="targetNotRunning")),
+                         "Capability Host: ready; Automation not verified; protocol 2/2")
+        self.assertEqual(header(self._warming_host_status(reminders="denied", automation="denied")),
+                         "Capability Host: not ready; protocol 2/2")
+
     def test_gather_doctor_checks_names_why_an_mcp_connection_is_stale(self):
         def doctor(clients, tailscale):
             with (
