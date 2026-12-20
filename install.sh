@@ -628,7 +628,8 @@ PY
     return 0
 }
 cleanup() {
-    result=$?; trap - EXIT INT TERM
+    # A closing window can send HUP twice. The second must not stop the rollback.
+    result=$?; trap '' HUP; trap - EXIT INT TERM
     rollback_ok=1
     if [[ "$result" -ne 0 && "$TRANSACTION_ACTIVE" == "1" ]]; then
         if [[ "$CAPABILITY_SIMULATION" != "1" ]]; then
@@ -667,6 +668,10 @@ cleanup() {
     exit "$result"
 }
 trap cleanup EXIT INT TERM
+# Closing the Terminal window sends HUP. Untrapped, bash skipped the rollback and
+# left backups that blocked every later install. The window is gone by then, and
+# Python won't start with its output there.
+trap 'exec >/dev/null 2>&1; exit 129' HUP
 
 if [[ -n "$PREBUILT_APP" ]]; then
     STAGED_APP="$APP_STAGE/$APP_NAME"
@@ -1058,8 +1063,23 @@ fi
 # A stale backup is unresolved recovery state. Detect every one before the old
 # service is stopped, and never guess which generation should win.
 assert_no_backup() {
-    [[ ! -e "$1.remctl-transaction-backup" && ! -L "$1.remctl-transaction-backup" ]] || \
-        fail "Stale transaction backup blocks install: $1.remctl-transaction-backup"
+    [[ -e "$1.remctl-transaction-backup" || -L "$1.remctl-transaction-backup" ]] || return 0
+    echo -e "${RED}ERROR:${RESET} Stale transaction backup blocks install: $1.remctl-transaction-backup" >&2
+    echo "An earlier install stopped before it finished. Paste this command in Terminal to move its leftover files to the Trash, then run the installer again:" >&2
+    echo >&2
+    backup_cleanup_command "$BIN_DIR" "$CLIENT_DIR" "$APP_DIR" "$LAUNCH_AGENT_DIR" "$(dirname "$LEGACY_AGENT_PATH")" >&2
+    exit 1
+}
+# The one command that moves an interrupted install's leftovers to the Trash,
+# over the given folders that exist. People paste it; the installer never runs it.
+backup_cleanup_command() {
+    local dir seen=$'\n'
+    printf 'find'
+    for dir in "$@"; do
+        [[ -d "$dir" && "$seen" != *$'\n'"$dir"$'\n'* ]] || continue
+        seen+="$dir"$'\n'; printf ' %q' "$dir"
+    done
+    printf ' %s\n' "-maxdepth 2 -name '*.remctl-transaction-backup' -prune -exec mv -f {} ~/.Trash/ \;"
 }
 # Migrate only the old prefix-based path sealed into this signed installation.
 LEGACY_AGENT_PATH="$PREFIX/Library/LaunchAgents/$AGENT_LABEL.plist"
@@ -1192,6 +1212,10 @@ if [[ "$CAPABILITY_SIMULATION" != "1" ]]; then
     "$LSREGISTER" -f "$APP_PATH" >/dev/null || fail "LaunchServices could not register the capability host; restoring the previous generation."
     bootstrap_job "$AGENT_PATH" || fail "launchd did not accept the new capability host after bounded retries; restoring the previous generation."
     wait_for_transport || fail "The new capability host did not become ready; restoring the previous generation."
+elif [[ "${REMCTL_TEST_HOST_WAIT:-0}" == "1" ]]; then
+    # A test closes the Terminal window here, where a real install waits for the host.
+    # The waiting process prints, so the window can't close before it starts.
+    /bin/sh -c 'echo "Starting and verifying capability host (test wait)..."; exec sleep 30'
 fi
 
 # Commit only after transport health. Until here the EXIT trap can restore every

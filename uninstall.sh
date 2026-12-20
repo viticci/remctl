@@ -379,8 +379,24 @@ fi
 
 # An interrupted install owns the recovery decision. Never delete either side.
 check_backup() {
-    [[ ! -e "$1.remctl-transaction-backup" && ! -L "$1.remctl-transaction-backup" ]] || \
-        fail "Unresolved installer backup found: $1.remctl-transaction-backup. Re-run install.sh only after recovering that exact transaction."
+    [[ -e "$1.remctl-transaction-backup" || -L "$1.remctl-transaction-backup" ]] || return 0
+    echo -e "${RED}ERROR:${RESET} Unresolved installer backup found: $1.remctl-transaction-backup" >&2
+    echo "An earlier install stopped before it finished. Paste this command in Terminal to move its leftover files to the Trash, then run the uninstaller again:" >&2
+    echo >&2
+    backup_cleanup_command "${BIN_DIRS[@]}" ${RECORDED_BIN_DIR:+"$RECORDED_BIN_DIR"} "$CLIENT_DIR" "$APP_DIR" "$LAUNCH_AGENT_DIR" \
+        "$(dirname "$ORIGINAL_AGENT_PATH")" "$(dirname "$LEGACY_AGENT_PATH")" >&2
+    exit 1
+}
+# The one command that moves an interrupted install's leftovers to the Trash,
+# over the given folders that exist. People paste it; the uninstaller never runs it.
+backup_cleanup_command() {
+    local dir seen=$'\n'
+    printf 'find'
+    for dir in "$@"; do
+        [[ -d "$dir" && "$seen" != *$'\n'"$dir"$'\n'* ]] || continue
+        seen+="$dir"$'\n'; printf ' %q' "$dir"
+    done
+    printf ' %s\n' "-maxdepth 2 -name '*.remctl-transaction-backup' -prune -exec mv -f {} ~/.Trash/ \;"
 }
 check_backup "$APP_PATH"; check_backup "$AGENT_PATH"; check_backup "$ORIGINAL_AGENT_PATH"; check_backup "$LEGACY_AGENT_PATH"
 for bin_dir in "${BIN_DIRS[@]}" ${RECORDED_BIN_DIR:+"$RECORDED_BIN_DIR"}; do

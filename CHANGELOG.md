@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.10.1 — 2026-12-20
+
+### Installer
+
+- Closing the Terminal window while an update says "Starting and verifying capability host…" now puts the previous version back. Before, the update stopped halfway: `rctl` and `reminders` were missing, and leftover `*.remctl-transaction-backup` files blocked every later install and uninstall.
+- If an earlier install left those files, the installer and uninstaller now print one command that moves them all to the Trash. Paste it in Terminal, then run the installer again.
+
 ## 2.10.0 — 2026-12-19
 
 ### Icon

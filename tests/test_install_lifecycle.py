@@ -4,12 +4,15 @@ import hashlib
 import json
 import os
 import plistlib
+import pty
 import re
+import select
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -267,6 +270,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         blocked = self.run_script(INSTALL, "--shell-completions", "none", environment=environment, check=False)
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("Stale transaction backup", blocked.stdout)
+        self.assertIn("to the Trash, then run the installer again", blocked.stdout)
         self.assertTrue(backup.exists())
         backup.unlink()
         self.run_script(UNINSTALL, "--dry-run", "--keep-config", environment=environment)
@@ -275,6 +279,34 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assert_installed_contract()
         self.run_script(UNINSTALL, "--keep-config", environment=environment)
         self.assertFalse(self.agent.exists())
+
+    def test_stale_backup_error_prints_a_command_that_clears_every_leftover(self) -> None:
+        """An interrupted install leaves backups in four folders, some in
+        client/completions. Clearing only the folders' top level still failed."""
+        self.run_script(INSTALL, "--shell-completions", "none")
+        completion = sorted((self.client / "completions").iterdir())[0]
+        leftovers = [self.bin / "rctl", self.client / "remctl_runtime.py", completion, self.app, self.agent]
+        for path in leftovers:
+            backup = Path(str(path) + ".remctl-transaction-backup")
+            if path.is_symlink():
+                backup.symlink_to(os.readlink(path))
+            elif path.is_dir():
+                shutil.copytree(path, backup, symlinks=True)
+            else:
+                shutil.copy2(path, backup)
+        blocked = self.run_script(INSTALL, "--shell-completions", "none", check=False)
+        self.assertNotEqual(blocked.returncode, 0)
+        command = next(line for line in blocked.stdout.splitlines() if line.startswith("find "))
+        home = tempfile.TemporaryDirectory(prefix="rctl-home-", dir="/private/tmp")
+        self.addCleanup(home.cleanup)
+        trash = Path(home.name) / ".Trash"
+        trash.mkdir()
+        # Pasted into Terminal, whose shell is zsh.
+        subprocess.run(["/bin/zsh", "-f", "-c", command], env=dict(self.environment, HOME=str(trash.parent)), check=True)
+        self.assert_no_backups()
+        self.assertEqual(len(list(trash.iterdir())), len(leftovers))
+        self.run_script(INSTALL, "--shell-completions", "none")
+        self.assert_installed_contract()
 
     def test_custom_prefix_new_install_uses_home_launchagents(self) -> None:
         environment = self.environment.copy()
@@ -467,6 +499,46 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assertFalse(self.client.exists())
         self.assertTrue(self.config.is_dir())
 
+    def test_closing_the_terminal_window_mid_upgrade_restores_the_previous_install(self) -> None:
+        """Closing Terminal during the host wait sends HUP. Untrapped, the installer
+        skipped its rollback: rctl and reminders were gone, and the backups it left
+        blocked every later install."""
+        self.run_script(INSTALL, "--shell-completions", "none")
+        installed = [self.app, self.agent, self.bin / "remctl", self.bin / "rctl", self.bin / "reminders"]
+        # A rollback moves the previous files back, so they keep their inodes.
+        before = {path: path.lstat().st_ino for path in installed}
+        pid_file = self.prefix / "installer.pid"
+        # Another process owns the terminal, as login does in Terminal. macOS cuts
+        # the installer off from it when that process exits, which a pipe never shows.
+        owner = "import subprocess, sys; p = subprocess.Popen(sys.argv[2:]); open(sys.argv[1], 'w').write(str(p.pid)); p.wait()"
+        command = [sys.executable, "-c", owner, str(pid_file), str(INSTALL), "--shell-completions", "none"]
+        pid, window = pty.fork()
+        if pid == 0:
+            os.chdir(ROOT)
+            os.execve(sys.executable, command, dict(self.environment, REMCTL_TEST_HOST_WAIT="1"))
+        output, deadline = b"", time.monotonic() + 120
+        while b"test wait" not in output:
+            ready, _, _ = select.select([window], [], [], max(0, deadline - time.monotonic()))
+            try:
+                chunk = os.read(window, 4096) if ready else b""
+            except OSError:
+                chunk = b""
+            self.assertTrue(chunk, output.decode(errors="replace"))
+            output += chunk
+        os.close(window)
+        os.waitpid(pid, 0)
+        installer = int(pid_file.read_text())
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            try:
+                os.kill(installer, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        self.assert_no_backups()
+        self.assertEqual({path: path.lstat().st_ino for path in installed}, before)
+        self.run_script(INSTALL, "--shell-completions", "none")
+
     def test_first_install_transport_health_does_not_run_slow_permission_status(self) -> None:
         source = INSTALL.read_text()
         function = source.split("transport_available() {", 1)[1].split("\n}", 1)[0]
@@ -544,6 +616,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         blocked = self.run_script(UNINSTALL, check=False)
         self.assertNotEqual(blocked.returncode, 0)
         self.assertIn("Unresolved installer backup", blocked.stdout)
+        self.assertIn("to the Trash, then run the uninstaller again", blocked.stdout)
         self.assertEqual(backup.read_text(), "recovery generation")
 
     def test_installer_refuses_foreign_alias_before_build(self) -> None:

@@ -7,7 +7,7 @@
         "for cli in \"$REMCTL_BIN_DIR/remctl\" \"$HOME/bin/remctl\" \"$HOME/.local/bin/remctl\"; do [ -f \"$cli\" ] && [ -x \"$cli\" ] && exec \"$cli\" mcp serve; done; cli=\"$(command -v remctl)\" && exec \"$cli\" mcp serve; echo \"RemCTL is not installed in ~/bin or ~/.local/bin and not on PATH; run ./install.sh\" >&2; exit 127"
       ],
       "env": {
-        "REMCTL_PLUGIN_BUILD": "df4b7faeea381d96"
+        "REMCTL_PLUGIN_BUILD": "0fb240f1e405162f"
       }
     }
   }
