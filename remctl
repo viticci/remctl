@@ -7322,10 +7322,20 @@ def host_settling_permissions(status):
 
     fullReady also covers a refused grant, an incompatible private helper and a
     missing bridge. An unverified permission is the one cause that clears
-    itself, so it must not read as a broken install.
+    itself, so a host held back only by that must not read as a broken install.
     """
 
-    return [] if host_error_detail(status) else host_permissions_unverified(status)
+    if not isinstance(status, dict) or host_error_detail(status):
+        return []
+    permissions = status.get("permissions")
+    if isinstance(permissions, dict) and any(
+        host_permission_state(permissions.get(key)) == "blocked" for key in ("reminders", "automation")
+    ):
+        return []
+    helper = status.get("privateProtocol")
+    if isinstance(helper, dict) and helper.get("compatible") is False:
+        return []
+    return host_permissions_unverified(status)
 
 
 def capability_host_readiness_label(status):

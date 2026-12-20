@@ -5969,8 +5969,12 @@ class CliTests(unittest.TestCase):
                          "Capability Host: full ready; protocol 2/2")
         self.assertEqual(header(self._warming_host_status(reminders="authorized", automation="targetNotRunning")),
                          "Capability Host: ready; Automation not verified; protocol 2/2")
-        self.assertEqual(header(self._warming_host_status(reminders="denied", automation="denied")),
-                         "Capability Host: not ready; protocol 2/2")
+        # A pending check doesn't excuse a real problem next to it.
+        pending = {"automation": "targetNotRunning"}
+        for status in (self._warming_host_status(reminders="denied", **pending),
+                       {**self._warming_host_status(reminders="authorized", **pending),
+                        "privateProtocol": {"compatible": False, "version": 999}}):
+            self.assertEqual(header(status), "Capability Host: not ready; protocol 2/2")
 
     def test_gather_doctor_checks_names_why_an_mcp_connection_is_stale(self):
         def doctor(clients, tailscale):
