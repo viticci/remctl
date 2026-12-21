@@ -95,7 +95,7 @@ If the helper didn't open, or you closed it:
 remctl permissions full-disk-access
 ```
 
-The helper opens System Settings → Privacy & Security → Full Disk Access and shows the exact app. Click `+`, then either drag the app from the helper into the file picker, or press Command-Shift-G, paste the path (`~/Applications/RemCTL Capability Host.app` for a default install), press Return, and click 'Open'. Then restart the host so it picks up the change:
+The helper opens System Settings → Privacy & Security → Full Disk Access and shows the exact app. On macOS 27.3 and later, System Settings stops at Privacy & Security, so click Full Disk Access yourself. Click `+`, then either drag the app from the helper into the file picker, or press Command-Shift-G, paste the path (`~/Applications/RemCTL Capability Host.app` for a default install), press Return, and click 'Open'. If macOS asks, pick 'Bypass System Protections', not 'Choose Folders' ([why](../README.md#why-choose-folders-doesnt-work)). Then restart the host so it picks up the change:
 
 ```bash
 launchctl kickstart -k "gui/$(id -u)/net.macstories.remctl.capability-host"

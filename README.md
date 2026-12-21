@@ -37,6 +37,14 @@ One more is optional: Contacts, which RemCTL uses only to look up a person by na
 
 If you quit setup early, pick it up again with `remctl onboard`. If `remctl` isn't found, the installer tells you which folder to add to your PATH (usually `~/bin`). [Installation](docs/installation.md) covers custom paths, permissions by hand, and troubleshooting.
 
+#### Why 'Choose Folders' doesn't work
+
+Starting with macOS 27.3, turning on Full Disk Access can offer 'Choose Folders', which gives an app a few folders instead of your whole disk. RemCTL can't use it. When macOS asks, pick 'Bypass System Protections'.
+
+The reason is where Reminders keeps its data: in Reminders' own app container, `~/Library/Group Containers/group.com.apple.reminders`. macOS treats that container as app data. 'Choose Folders' covers a different kind of folder, the private folders that hold data like Mail and Notes. macOS checks app data without asking you, and only Full Disk Access passes that check. System Settings may still let you pick the Reminders folder, but RemCTL won't be able to read it, and `remctl doctor` will keep reporting Full Disk Access as denied.
+
+Full Disk Access still goes only to 'RemCTL Capability Host'. Terminal, Python, and your AI apps don't need it.
+
 ## Upgrade
 
 Find your current setup below. `remctl --version` tells you which version you have.
