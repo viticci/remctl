@@ -1,10 +1,10 @@
 # Changelog
 
-## Unreleased
+## 2.10.3 — 2026-12-21
 
 ### Fixes
 
-- On macOS 27.3, the Full Disk Access guidance now tells you to pick 'Bypass System Protections', not 'Choose Folders'. A folder grant can't reach the Reminders store, because macOS treats Reminders' group container as app data that only Full Disk Access covers. The helper also stops claiming it opened Full Disk Access: on 27.3 the settings link lands one level up, on Privacy & Security. Thanks to @Howling-Dog ([#97](https://github.com/viticci/remctl/issues/97)).
+- On macOS 27.3, the Full Disk Access guidance now tells you to pick 'Bypass System Protections', not 'Choose Folders'. A folder grant can't reach the Reminders store, because macOS treats Reminders' group container as app data that only Full Disk Access covers. The helper also stops claiming it opened Full Disk Access: on 27.3 the settings link lands one level up, on Privacy & Security. The README explains [why 'Choose Folders' doesn't work](README.md#why-choose-folders-doesnt-work). Thanks to @Howling-Dog ([#97](https://github.com/viticci/remctl/issues/97)).
 
 ## 2.10.2 — 2026-12-20
 
