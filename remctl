@@ -5307,6 +5307,15 @@ def fail_early_reminder_without_due(json_mode=False):
     sys.exit(1)
 
 
+def fail_blank_title(json_mode=False):
+    message = "A reminder needs a title. No reminder was created or changed."
+    if json_mode:
+        print(json.dumps({"status": "error", "code": "blank_title", "message": message}), file=sys.stderr)
+    else:
+        print(f"Error: {message}", file=sys.stderr)
+    sys.exit(1)
+
+
 def alarm_is_relative(parsed_alarm):
     """parse_alarm writes relative alarms as -15m, -1h, or -1d."""
     return bool(parsed_alarm) and parsed_alarm.startswith("-")
@@ -10015,6 +10024,8 @@ def cmd_show(a):
 def cmd_add(a):
     refuse_private_args_without_opt_in(a)
     title = a.title
+    if not title.strip():
+        fail_blank_title(json_mode=getattr(a, "json", False))
     wants_private = private_metadata_enabled(a) and private_changes_from_args(a)
     dt = parse_due(a.due)
     if a.due and not dt:
@@ -10725,6 +10736,9 @@ def cmd_edit(a):
     if getattr(a, "tags", None) and not private_metadata_enabled(a):
         print("Error: editing synced tags requires --private.", file=sys.stderr)
         sys.exit(1)
+    # An empty --title changes nothing, as before; spaces would blank the title.
+    if a.title and not a.title.strip():
+        fail_blank_title(json_mode=getattr(a, "json", False))
     db = open_db()
     r = q_reminder(db, a.id)
     if not r:
@@ -15451,7 +15465,9 @@ def parse_cli_args(parser, subparsers, argv=None):
     """
     args = sys.argv[1:] if argv is None else argv
     command_token = first_command_token(args)
-    if command_token and command_token not in subparsers.choices:
+    if command_token == "help":
+        args = ["--help"]
+    elif command_token and command_token not in subparsers.choices:
         print(f"remctl: error: unknown command: {command_token!r}", file=sys.stderr)
         suggestion = suggest_command(command_token, subparsers.choices)
         if suggestion:

@@ -2332,6 +2332,22 @@ class CliTests(unittest.TestCase):
         self.assertIn("  add,", output)
         self.assertNotIn("choose from", output)
 
+    def test_help_command_prints_the_same_text_as_the_help_flag(self):
+        outputs = []
+        for argv in (["remctl", "help"], ["remctl", "--help"]):
+            with (
+                mock.patch.object(sys, "argv", argv),
+                contextlib.redirect_stdout(io.StringIO()) as stdout,
+                contextlib.redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as raised,
+            ):
+                self.remctl.main()
+            self.assertEqual(raised.exception.code, 0)
+            outputs.append(stdout.getvalue())
+
+        self.assertIn("Power-user Reminders CLI", outputs[0])
+        self.assertEqual(outputs[0], outputs[1])
+
     def test_read_command_accepts_format_after_subcommand(self):
         captured = {}
 
@@ -2810,6 +2826,26 @@ class CliTests(unittest.TestCase):
 
         bridge_call.assert_not_called()
         self.assertIn("--private", stderr.getvalue())
+
+    def test_blank_title_is_refused_before_anything_reaches_reminders(self):
+        # The bridge refuses an empty title, and the AppleScript fallback used to create the reminder anyway.
+        for argv in (["add", ""], ["add", "   "], ["edit", "1", "--title", "   "]):
+            with (
+                self.subTest(argv=argv),
+                mock.patch.object(self.remctl, "open_db") as open_db,
+                mock.patch.object(self.remctl, "bridge_call_result") as bridge_call,
+                mock.patch.object(self.remctl, "osa") as osa,
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+                self.assertRaises(SystemExit) as raised,
+            ):
+                args = self.remctl.parse_cli_args(*self.remctl.build_parser(), [*argv, "--json"])
+                (self.remctl.cmd_add if argv[0] == "add" else self.remctl.cmd_edit)(args)
+
+            self.assertEqual(raised.exception.code, 1)
+            self.assertEqual(json.loads(stderr.getvalue())["code"], "blank_title")
+            open_db.assert_not_called()
+            bridge_call.assert_not_called()
+            osa.assert_not_called()
 
     def test_add_early_reminder_requires_due_date_before_bridge(self):
         args = SimpleNamespace(

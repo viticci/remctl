@@ -10,7 +10,7 @@ October 1, 2026. Apple silicon release, built from `main` at `db22a91`.
 
 ## Live client test
 
-The endpoint was this Mac's own, `https://m5-ultra.tailc0622.ts.net/remctl`. The real token was saved in the login Keychain as `remctl-mcp-token`, and each client was registered as `remctl-tailnet` with the exact snippet the new code generates:
+The endpoint was this Mac's own, `https://<your-mac>.<tailnet>.ts.net/remctl`. The real token was saved in the login Keychain as `remctl-mcp-token`, and each client was registered as `remctl-tailnet` with the exact snippet the new code generates:
 
 | Client | Version | Result |
 | --- | --- | --- |
