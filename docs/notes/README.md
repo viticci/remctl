@@ -15,6 +15,7 @@ These are dated engineering records: audits, reviews, and the evidence behind ea
 | [2.1.0 validation](release-2.1.0-validation.md) | The Claude Code plugin, the completed-search fix (#54), and plugin-aware installs |
 | [2.2.0 validation](release-2.2.0-validation.md) | No Priority, performance and date fixes, notarized download, and installed acceptance |
 | [2.2.1 validation](release-2.2.1-validation.md) | The three contributor fixes, verified 1.7.1 upgrades, notarized download, and installed acceptance |
+| [2.10.4 validation](release-2.10.4-validation.md) | Blank titles refused, `remctl help`, no silent `show` and `export` limits, all-day import, review decisions, notarized download, and installed acceptance |
 | [2.10.3 validation](release-2.10.3-validation.md) | 'Bypass System Protections', not 'Choose Folders', on macOS 27.3 (#97), the settings link, the doctor fix, review, notarized download, and installed acceptance |
 | [2.10.2 validation](release-2.10.2-validation.md) | One `list` shape in `show <group> --json` (#95), the doctor header with Automation unverified (#96), review, notarized download, and installed acceptance |
 | [2.10.1 validation](release-2.10.1-validation.md) | Rolling back when the Terminal window closes, the recovery command, the VM test, notarized download, and installed acceptance |
