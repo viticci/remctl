@@ -2160,7 +2160,7 @@ def q_reminders(
     completed=False,
     parent_pk=None,
     top_level=False,
-    limit=500,
+    limit=sys.maxsize,
     manual_order=False,
 ):
     identifier_order = (
@@ -2195,7 +2195,7 @@ def q_reminders_for_lists(
     list_pks,
     completed=False,
     top_level=False,
-    limit=500,
+    limit=sys.maxsize,
     manual_order=False,
 ):
     if not list_pks:
@@ -12654,9 +12654,9 @@ def cmd_export(a):
     if list_name or list_id is not None:
         list_ref = resolve_required_list_target_or_die(db, name=list_name, list_id=list_id)
         pk = list_ref["id"]
-        items = q_reminders(db, list_pk=pk, completed=True, top_level=False, limit=10000)
+        items = q_reminders(db, list_pk=pk, completed=True, top_level=False)
     else:
-        items = q_reminders(db, completed=True, top_level=False, limit=10000)
+        items = q_reminders(db, completed=True, top_level=False)
 
     export_format = a.export_format if hasattr(a, 'export_format') and a.export_format else "json"
 
@@ -12753,7 +12753,8 @@ def cmd_import(a):
         aa.title = title
         aa.list = item.get("list")
         aa.notes = item.get("notes")
-        aa.due = due
+        # Exports write an all-day date as midnight plus allDay.
+        aa.due = parse_due(due).strftime("%Y-%m-%d") if due and item.get("allDay") is True else due
         aa.priority = item.get("priority")
         aa.flag = item.get("flagged", False)
         aa.tags = None

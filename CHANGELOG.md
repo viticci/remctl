@@ -6,6 +6,8 @@
 
 - RemCTL refuses a reminder title that is empty or only spaces, before anything reaches Reminders. `remctl add ""` and the MCP `create_reminder` tool used to report a timeout but still create a blank reminder. A title of only spaces was accepted when adding, and `remctl edit --title` could blank an existing reminder's title the same way.
 - `remctl help` prints the same text as `remctl --help`, instead of saying `help` is an unknown command.
+- `remctl show` returns every reminder in a list or group. It used to stop at 500 without saying so, and with `--completed` that could hide reminders that were still active. `remctl export` no longer stops at 10,000.
+- `remctl import` keeps all-day reminders from an export all-day. They used to come back due at midnight.
 
 ## 2.10.3 — 2026-12-21
 

@@ -499,7 +499,7 @@ remctl import shopping.json
 remctl import - --json < shopping.json
 ```
 
-`import` reads a JSON array from a file, or from standard input with `-` (up to 8 MiB, not from a terminal). Supported fields: `title` (required), `list`, `notes`, `due` or `dueDate`, `priority`, `url`, `recurrence`, `alarm`, and boolean `flagged`. Other keys are ignored. It creates ordinary reminders through `add`; it does not restore completion state, tags, sections, subtasks, attachments, assignments, or private metadata. An export is therefore not a full backup.
+`import` reads a JSON array from a file, or from standard input with `-` (up to 8 MiB, not from a terminal). Supported fields: `title` (required), `list`, `notes`, `due` or `dueDate`, `priority`, `url`, `recurrence`, `alarm`, and booleans `flagged` and `allDay`. Other keys are ignored. It creates ordinary reminders through `add`; it does not restore completion state, tags, sections, subtasks, attachments, assignments, or private metadata. An export is therefore not a full backup.
 
 `recurrence` accepts a CLI spec string or the structured object produced by JSON export. Structured rules preserve intervals, weekday positions, month/year filters, occurrence counts, and end dates. The same object works in `--subtask` JSON. Invalid or unknown recurrence fields are rejected.
 

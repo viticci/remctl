@@ -3926,6 +3926,19 @@ class CliTests(unittest.TestCase):
         self.assertEqual(len(created_args), 1)
         self.assertEqual(created_args[0].due, "2026-05-01T12:00:00")
 
+    def test_import_keeps_an_exported_all_day_reminder_all_day(self):
+        # Exports write an all-day date as midnight plus allDay.
+        item = {"title": "Pack", "dueDate": "2026-12-24T00:00:00", "allDay": True}
+        with (
+            mock.patch.object(sys, "stdin", io.TextIOWrapper(io.BytesIO(json.dumps([item]).encode()))),
+            mock.patch.object(self.remctl, "cmd_add", side_effect=lambda args: print('{"id": 1}')) as add,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            self.remctl.cmd_import(SimpleNamespace(file="-", json=True))
+
+        self.assertEqual(add.call_args.args[0].due, "2026-12-24")
+
     def test_import_dash_reads_stdin_and_emits_one_json_result(self):
         def fake_cmd_add(args):
             print(json.dumps({"status": "created", "id": "UUID-1", "numericId": 41}))
@@ -10616,6 +10629,18 @@ class CliTests(unittest.TestCase):
         self.assertEqual([row["ZTITLE"] for row in rows], ["Second", "First"])
         self.assertNotIn("LIMIT ?", db.reminder_query)
         self.assertEqual(db.reminder_query_params, [7])
+
+    def test_showing_a_long_list_or_group_returns_every_reminder(self):
+        db = mock.Mock()
+        db.execute.return_value.fetchall.return_value = [
+            {"Z_PK": pk, "ZLIST": 7, "ZCKIDENTIFIER": f"REM-{pk}"} for pk in range(501)
+        ]
+        with (
+            mock.patch.object(self.remctl, "rem_cols", return_value="r.Z_PK"),
+            mock.patch.object(self.remctl, "q_list_reminder_order", return_value=["REM-500"]),
+        ):
+            self.assertEqual(len(self.remctl.q_reminders(db, list_pk=7, manual_order=True)), 501)
+            self.assertEqual(len(self.remctl.q_reminders_for_lists(db, [7], manual_order=True)), 501)
 
     def test_q_reminders_sorts_before_limit_when_unknown_rows_precede_positioned_row(self):
         class Result:
