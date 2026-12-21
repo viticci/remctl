@@ -6998,6 +6998,8 @@ def full_disk_access_fix_text(*, rerun_command="remctl doctor", mention_onboard=
         start_fix = capability_host_start_fix(host_status)
         if start_fix:
             return start_fix
+        if capability_host_is_effective(host_status) and host_full_disk_access_blocked(host_status):
+            return capability_host_full_disk_access_fix(host_status)
     return "\n".join([
         "The signed RemCTL Capability Host is unavailable, so effective Full Disk Access is not ready.",
         "Reinstall RemCTL to restore the exact signed host, then run `remctl onboard`.",
@@ -7303,6 +7305,13 @@ def host_permission_state(value):
     if value in HOST_PERMISSION_BLOCKED_STATES:
         return "blocked"
     return "unverified"
+
+
+def host_full_disk_access_blocked(status):
+    """True when the running host reports its Full Disk Access as refused."""
+
+    permissions = status.get("permissions") if isinstance(status, dict) else None
+    return isinstance(permissions, dict) and host_permission_state(permissions.get("fullDiskAccess")) == "blocked"
 
 
 def host_permissions_unverified(status):
@@ -14418,7 +14427,10 @@ def gather_doctor_checks(capability_host=None):
                 "capability_host",
                 "fail",
                 str(error_detail or "Capability Host is installed but is not fully ready."),
-                host_start_fix or "Run `remctl onboard`, then rerun `remctl doctor --for-agent`.",
+                host_start_fix
+                or (capability_host_full_disk_access_fix(host_status)
+                    if host_full_disk_access_blocked(host_status) else None)
+                or "Run `remctl onboard`, then rerun `remctl doctor --for-agent`.",
             )
         effective_route = "capabilityHost"
         # Reads and writes run through the host's EventKit and database access,

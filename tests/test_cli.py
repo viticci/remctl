@@ -6019,6 +6019,31 @@ class CliTests(unittest.TestCase):
         self.assertEqual(by_name["effective_access"]["status"], "fail")
         self.assertIn("onboard", by_name["automation"]["fix"])
 
+    def test_doctor_tells_a_host_without_full_disk_access_to_skip_choose_folders(self):
+        # #97: after a "Choose Folders" grant the host still lacks Full Disk
+        # Access. doctor's fixes must name the host and the right choice.
+        with tempfile.TemporaryDirectory() as tmpdir:
+            app_path = Path(tmpdir).resolve() / "RemCTL Capability Host.app"
+            app_path.mkdir()
+            status = {
+                **self._warming_host_status(fullDiskAccess="denied", reminders="authorized", automation="authorized"),
+                "ready": False,
+                "app": self._valid_capability_host_status(app_path)["app"],
+            }
+            marker = self._write_capability_host_marker(tmpdir, app_path)
+            with (
+                mock.patch.object(self.remctl, "capability_host_requested_mode", return_value="auto"),
+                mock.patch.object(self.remctl, "capability_host_install_marker_path", return_value=marker),
+                mock.patch.object(self.remctl, "reminders_store_access_error", return_value="Direct access is blocked"),
+            ):
+                by_name = {check["name"]: check for check in self.remctl.gather_doctor_checks(status)}
+        for name in ("capability_host", "database"):
+            with self.subTest(check=name):
+                self.assertEqual(by_name[name]["status"], "fail")
+                self.assertIn(str(app_path), by_name[name]["fix"])
+                self.assertIn("pick Bypass System Protections", by_name[name]["fix"])
+                self.assertNotIn("unavailable", by_name[name]["fix"])
+
     def test_gather_doctor_checks_fails_when_the_host_reports_an_error(self):
         status = self._warming_host_status()
         status["error"] = {"code": "protocol_mismatch", "message": "Capability Host protocol mismatch"}
