@@ -466,7 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         buildWindow()
         if options.autoOpenSettings {
             openFullDiskAccessSettings()
-            log("Opened System Settings > Privacy & Security > Full Disk Access.")
+            log("Opened System Settings > Privacy & Security. Click Full Disk Access if it isn't open.")
         }
         if let first = options.targets.first {
             copyPath(first.path)

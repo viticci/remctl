@@ -694,6 +694,9 @@ class CliTests(unittest.TestCase):
 
         self.assertIn("signed RemCTL Capability Host", hosted)
         self.assertIn("Grant Full Disk Access only", hosted)
+        # macOS 27.3 offers "Choose Folders", which can't reach the store (#97).
+        self.assertIn("Bypass System Protections", hosted)
+        self.assertNotIn("Bypass System Protections", direct)
         self.assertNotIn("app or interpreter", hosted)
         self.assertIn("Direct access", direct)
         self.assertIn("blocked for this caller", direct)
@@ -6065,12 +6068,17 @@ class CliTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()) as stdout,
             ):
                 self.remctl.print_capability_host_full_disk_access_guidance(status, settings_opened=True)
+                fix = self.remctl.capability_host_full_disk_access_fix(status)
         expected_path = str(app_path)
         copy_to_clipboard.assert_called_once_with(expected_path)
         output = stdout.getvalue()
         self.assertIn(f"Copied path to clipboard: {expected_path}", output)
         self.assertIn("Do not add Hermes, Python, Codex, or Terminal", output)
         self.assertIn("If you changed Full Disk Access, restart the host", output)
+        # macOS 27.3 lands the settings link on Privacy & Security, one level up.
+        self.assertIn("click Full Disk Access", output)
+        self.assertIn("pick Bypass System Protections", output)
+        self.assertIn("pick Bypass System Protections", fix)
 
     def test_open_full_disk_access_settings_tries_modern_url_before_legacy(self):
         calls = []
@@ -6621,6 +6629,7 @@ class CliTests(unittest.TestCase):
             launched = self.remctl.launch_full_disk_access_helper(targets=targets)
         self.assertTrue(launched)
         args = popen.call_args.args[0]
+        self.assertIn("pick Bypass System Protections", args[args.index("--subtitle") + 1])
         self.assertEqual(args.count("--target"), 1)
         target_index = args.index("--target")
         self.assertEqual(

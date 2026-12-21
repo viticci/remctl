@@ -89,6 +89,13 @@ CONFIG_DIR = resolve_config_dir("remctl")
 ONBOARD_STATE_FILE = CONFIG_DIR / "onboard-state.json"
 AUTO_ONBOARD_SKIP_ENV = "REMCTL_SKIP_ONBOARD"
 AUTO_ONBOARD_SKIP_COMMANDS = set(LOCAL_COMMANDS)
+# macOS 27.3 can offer "Choose Folders" instead of Full Disk Access. That grant
+# never reaches the Reminders store: its group container is App Data, which only
+# Full Disk Access covers (#97).
+CHOOSE_FOLDERS_NOTE = (
+    "If macOS offers Choose Folders, pick Bypass System Protections instead: "
+    "a folder grant can't reach the Reminders store."
+)
 FULL_DISK_ACCESS_SETTINGS_URLS = [
     "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles",
     "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles",
@@ -282,7 +289,7 @@ def reminders_store_access_error():
             return (
                 f"The signed RemCTL Capability Host cannot read the Reminders store at {STORE_DIR}. "
                 "Grant Full Disk Access only to the signed RemCTL Capability Host, restart it, "
-                "then rerun `remctl doctor --for-agent`."
+                f"then rerun `remctl doctor --for-agent`. {CHOOSE_FOLDERS_NOTE}"
             )
         return (
             f"Direct access to the Reminders store at {STORE_DIR} is blocked for this caller. "
@@ -6924,8 +6931,8 @@ def capability_host_full_disk_access_fix(status):
     path = targets[0]["path"]
     return (
         "Open System Settings > Privacy & Security > Full Disk Access and add only "
-        f"the signed RemCTL Capability Host: {path}. Then restart the host and rerun "
-        "`remctl doctor --for-agent`."
+        f"the signed RemCTL Capability Host: {path}. {CHOOSE_FOLDERS_NOTE} "
+        "Then restart the host and rerun `remctl doctor --for-agent`."
     )
 
 
@@ -7036,11 +7043,12 @@ def print_capability_host_full_disk_access_guidance(status, *, settings_opened=F
     print()
     print(C.bold("Full Disk Access"))
     if settings_opened:
-        print(C.dim("  Opened System Settings > Privacy & Security > Full Disk Access."))
+        print(C.dim("  Opened System Settings > Privacy & Security; click Full Disk Access if it isn't open."))
     else:
         print(C.dim("  Open System Settings > Privacy & Security > Full Disk Access."))
     if path:
         print(C.dim(f"  Add only the signed RemCTL Capability Host: {path}"))
+        print(C.dim(f"  {CHOOSE_FOLDERS_NOTE}"))
         if copied:
             print(C.dim(f"  Copied path to clipboard: {path}"))
         print(C.dim("  Do not add Hermes, Python, Codex, or Terminal for hosted RemCTL access."))
@@ -7066,7 +7074,7 @@ def launch_full_disk_access_helper(*, wait=False, targets):
         "--title",
         "RemCTL Full Disk Access",
         "--subtitle",
-        "Drag the signed host into System Settings, or use Command-Shift-G and paste its copied path.",
+        "Drag the signed host into Full Disk Access. If macOS offers Choose Folders, pick Bypass System Protections.",
     ]
     for target in targets:
         args.extend(["--target", target["title"], target["path"], target["subtitle"]])
