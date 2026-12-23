@@ -26,6 +26,7 @@ class TerminalPathTests(unittest.TestCase):
         environment.start()
         self.addCleanup(environment.stop)
         os.environ.pop("ZDOTDIR", None)
+        os.environ.pop("XDG_CONFIG_HOME", None)
         self.use_shell("/bin/zsh")
 
     def use_shell(self, shell):
@@ -39,6 +40,7 @@ class TerminalPathTests(unittest.TestCase):
             "export PATH=$HOME/bin:/usr/local/bin:$PATH",
             '[ -d "${HOME}/bin" ] && PATH="${HOME}/bin:$PATH"',
             f"path+=({self.folder})",
+            "export PATH=~/bin:$PATH",
         ]
         does_not = [
             "# export PATH=$HOME/bin:$HOME/.local/bin:/usr/local/bin:$PATH",  # Oh My Zsh's template
@@ -46,6 +48,7 @@ class TerminalPathTests(unittest.TestCase):
             'export PATH="$PATH:$HOME/bin/tools:$HOME/binary"',
             "export MANPATH=$HOME/bin",
             "alias go-bin=$HOME/bin",
+            'export PATH="~/bin:$PATH"',  # zsh doesn't expand ~ inside quotes
         ]
         for line, expected in [(line, True) for line in adds] + [(line, False) for line in does_not]:
             with self.subTest(line=line):
@@ -57,16 +60,17 @@ class TerminalPathTests(unittest.TestCase):
         (self.home / "zsh").mkdir()
         posix = '# Added by the RemCTL installer\nexport PATH="$PATH:$HOME/bin"\n'
         fish = '# Added by the RemCTL installer\nfish_add_path --path --append "$HOME/bin"\n'
-        for shell, zdotdir, name, expected in [
-            ("/bin/zsh", None, ".zprofile", posix),
-            ("/bin/zsh", self.home / "zsh", "zsh/.zprofile", posix),
+        for shell, environment, name, expected in [
+            ("/bin/zsh", {}, ".zprofile", posix),
+            ("/bin/zsh", {"ZDOTDIR": str(self.home / "zsh")}, "zsh/.zprofile", posix),
             # A new .bash_profile would stop bash from reading this .profile.
-            ("/bin/bash", None, ".profile", "export EDITOR=vi\n" + posix),
-            ("/opt/homebrew/bin/fish", None, ".config/fish/conf.d/remctl.fish", fish),
+            ("/bin/bash", {}, ".profile", "export EDITOR=vi\n" + posix),
+            ("/opt/homebrew/bin/fish", {}, ".config/fish/conf.d/remctl.fish", fish),
+            ("/opt/homebrew/bin/fish", {"XDG_CONFIG_HOME": str(self.home / "xdg")}, "xdg/fish/conf.d/remctl.fish", fish),
         ]:
             with self.subTest(shell=shell, name=name):
                 self.use_shell(shell)
-                with mock.patch.dict(os.environ, {"ZDOTDIR": str(zdotdir)} if zdotdir else {}):
+                with mock.patch.dict(os.environ, environment):
                     remctl_runtime.add_to_terminal_path(remctl_runtime.terminal_path(self.folder))
                     self.assertTrue(remctl_runtime.terminal_path(self.folder).in_profile)
                 self.assertEqual((self.home / name).read_text(), expected)

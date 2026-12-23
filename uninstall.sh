@@ -561,12 +561,14 @@ home = os.path.expanduser("~")
 entry = "$HOME" + folder[len(home):] if folder.startswith(home + "/") else folder
 marker = b"# Added by the RemCTL installer"
 added = {f'export PATH="$PATH:{entry}"'.encode(), f'fish_add_path --path --append "{entry}"'.encode()}
-fish = os.path.join(home, ".config/fish/conf.d/remctl.fish")
-zsh = os.path.join(os.environ.get("ZDOTDIR") or home, ".zprofile")
+# ZDOTDIR, XDG_CONFIG_HOME, or the login shell may have changed since the install.
+fish = [os.path.join(base, "fish/conf.d/remctl.fish") for base in (os.environ.get("XDG_CONFIG_HOME"), home + "/.config") if base]
+posix = [os.path.join(os.environ.get("ZDOTDIR") or home, ".zprofile")]
+posix += [os.path.join(home, name) for name in (".zprofile", ".bash_profile", ".bash_login", ".profile")]
 others = [name for name in (os.listdir(folder) if os.path.isdir(folder) else []) if name != ".DS_Store"]
 if dry_run:
     others = [name for name in others if name not in ("remctl", "rctl", "reminders")]
-for profile in dict.fromkeys([zsh, *(os.path.join(home, name) for name in (".zprofile", ".bash_profile", ".bash_login", ".profile")), fish]):
+for profile in dict.fromkeys(posix + fish):
     try:
         with open(profile, "rb") as file: lines = file.read().splitlines(keepends=True)
         kept, index = [], 0
@@ -581,7 +583,7 @@ for profile in dict.fromkeys([zsh, *(os.path.join(home, name) for name in (".zpr
         elif dry_run:
             print(f"  would remove {folder} from PATH in {profile}")
         else:
-            if profile == fish and not kept: os.unlink(profile)
+            if profile in fish and not kept: os.unlink(profile)
             else:
                 # Written in place, so the file keeps its permissions and links.
                 with open(profile, "r+b") as file: file.write(b"".join(kept)); file.truncate()

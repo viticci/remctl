@@ -260,7 +260,7 @@ def terminal_path(folder: Path | str) -> TerminalPath:
         names = (".bash_profile", ".bash_login", ".profile")
         profile = next((home / name for name in names if (home / name).exists()), home / names[0])
     elif shell == "fish":
-        profile = home / ".config" / "fish" / "conf.d" / "remctl.fish"
+        profile = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "fish" / "conf.d" / "remctl.fish"
     elif shell in ("sh", "dash", "ksh"):
         profile = home / ".profile"
     else:
@@ -283,9 +283,11 @@ def terminal_path(folder: Path | str) -> TerminalPath:
         spellings = "|".join(re.escape(name) for name in {entry, entry.replace("$HOME", "${HOME}"), text})
         adds_folder = re.compile(
             rf"(?<![A-Za-z_])(?:PATH\+?=|path\+?=|fish_add_path\s).*?(?<![\w/])(?:{spellings})/?(?=[\s:\"')]|$)")
-        in_profile = any(
-            adds_folder.search(re.split(r"(?:^|\s)#", text_line, maxsplit=1)[0])
-            for text_line in lines)
+        for text_line in lines:
+            code = re.split(r"(?:^|\s)#", text_line, maxsplit=1)[0]
+            # The shell expands ~/bin, but not "~/bin".
+            code = re.sub(r"""("[^"]*"|'[^']*')|~/""", lambda match: match[1] or "$HOME/", code)
+            in_profile = in_profile or bool(adds_folder.search(code))
     return TerminalPath(folder, on_path, profile, line, in_profile)
 
 
