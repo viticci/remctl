@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""remctl — Power-user Reminders CLI v2.10.4
+"""remctl — Power-user Reminders CLI v2.10.5
 
 Normal installed commands run through the signed RemCTL Capability Host, which
 owns database, Reminders, and Automation access. The client supports Python
@@ -34,6 +34,7 @@ from remctl_runtime import (
     resolve_config_dir,
     resolve_store_dir,
     start_of_day,
+    terminal_path,
     upcoming_window,
 )
 from remctl_serialization import (
@@ -68,7 +69,7 @@ try:
 except ImportError:
     _cal = None
 
-VERSION = "2.10.4"
+VERSION = "2.10.5"
 PRIVATE_PROTOCOL_VERSION = 2
 RECOVERY_PRIVATE_PROTOCOL_VERSION = 3
 SMART_LIST_SECTION_PRIVATE_PROTOCOL_VERSION = 4
@@ -7065,7 +7066,7 @@ def print_capability_host_full_disk_access_guidance(status, *, settings_opened=F
         print(C.dim("  Do not add Hermes, Python, Codex, or Terminal for hosted RemCTL access."))
     else:
         print(C.dim("  Reinstall the RemCTL Capability Host before granting access."))
-    print(C.dim("  If you changed Full Disk Access, restart the host, then rerun `remctl doctor --for-agent`."))
+    print(C.dim(typeable("  If you changed Full Disk Access, restart the host, then rerun `remctl doctor --for-agent`.")))
 
 
 def permission_helper_available():
@@ -13942,6 +13943,22 @@ def public_command_dir():
     return current_cli_path().parent
 
 
+def terminal_path_fix():
+    """How to make Terminal find `remctl`, for doctor."""
+    path = terminal_path(public_command_dir())
+    if path.in_profile:
+        return f"Open a new Terminal window. {path.profile_name} already adds {path.folder} to PATH."
+    if path.line:
+        return f"To add {path.folder} to PATH, put this line in {path.profile_name}, then open a new Terminal window:\n{path.line}"
+    return f"Add {path.folder} to PATH."
+
+
+def typeable(text):
+    """Give each `remctl …` command in a hint its full path when Terminal wouldn't find `remctl`."""
+    command = terminal_path(public_command_dir()).command
+    return text if command == "remctl" else REMCTL_COMMAND.sub(lambda _: command, text)
+
+
 def current_bridge_path():
     override = os.environ.get("REMCTL_BRIDGE_PATH")
     if override:
@@ -14188,7 +14205,7 @@ def gather_doctor_checks(capability_host=None):
         "cli",
         "ok" if cli_path.exists() else "fail",
         str(cli_path) + ("" if cli_on_path else " (not on this process's PATH)"),
-        f"Add {public_command_dir()} to PATH." if path_hint_useful or not cli_path.exists() else None,
+        terminal_path_fix() if path_hint_useful or not cli_path.exists() else None,
     )
     if path_hint_useful and cli_path.exists():
         checks[-1]["status"] = "warn"
@@ -14668,7 +14685,6 @@ def cmd_onboard(a):
     print(C.bold("Done." if result["failures"] == 0 else "Almost done."))
     if result["failures"]:
         onboarding_line("info", "Fix the failed checks in step 1, then run: remctl doctor")
-    onboarding_line("info", "Try it: remctl today")
     if any(item.get("client") == "claude-desktop" and item.get("ok") for item in mcp_results):
         onboarding_line("info", "Quit and reopen Claude Desktop so it picks up RemCTL (Cowork too).")
     if any(item.get("client") == "claude-code" and item.get("ok") for item in mcp_results):
@@ -14676,6 +14692,10 @@ def cmd_onboard(a):
     if tailscale_result and tailscale_result.get("ok"):
         onboarding_line("info", "On another Mac, run the commands above. Reprint them: remctl mcp config --format tailscale")
     onboarding_line("info", "Check everything later with: remctl doctor")
+    first, *rest = terminal_path(public_command_dir()).advice()
+    print(f"  {C.dim('→')} {first}")
+    for line in rest:
+        print(f"    {line}")
     if result["failures"]:
         sys.exit(1)
 
@@ -14836,18 +14856,18 @@ def cmd_setup(a):
             print(f"    fpath=({completion_path.parent} $fpath)")
             print("    autoload -Uz compinit && compinit")
         print()
-        print("First install:")
-        print("  1. remctl onboard   # request host access and open the FDA guide if needed")
-        print("  2. After any FDA change, restart the signed host")
-        print("  3. remctl doctor --for-agent   # verify after the restart")
-        print("  4. remctl mcp install          # connect Claude Code, Codex, Claude Desktop/Cowork (onboard offers this)")
-        print("     remctl mcp install tailscale   # optional: serve to your other devices over Tailscale")
-        print("Unchanged existing install:")
-        print("  1. remctl doctor --for-agent")
-        print("  2. Run remctl onboard only if doctor reports host permission trouble")
-        print("Upgrade or reinstall: run ./install.sh first, then follow the checks above")
-        print("  Official 1.7.1 transition: treat 2.0 as a first host install and run onboard")
-        print("  Repair: remctl permissions full-disk-access   # reopen the host-only FDA guide")
+        print(typeable("""First install:
+  1. remctl onboard   # request host access and open the FDA guide if needed
+  2. After any FDA change, restart the signed host
+  3. remctl doctor --for-agent   # verify after the restart
+  4. remctl mcp install          # connect Claude Code, Codex, Claude Desktop/Cowork (onboard offers this)
+     remctl mcp install tailscale   # optional: serve to your other devices over Tailscale
+Unchanged existing install:
+  1. remctl doctor --for-agent
+  2. Run remctl onboard only if doctor reports host permission trouble
+Upgrade or reinstall: run ./install.sh first, then follow the checks above
+  Official 1.7.1 transition: treat 2.0 as a first host install and run onboard
+  Repair: remctl permissions full-disk-access   # reopen the host-only FDA guide"""))
         if getattr(a, "doctor", False):
             print()
             cmd_doctor(SimpleNamespace(json=False))
@@ -14981,14 +15001,14 @@ def mcp_remove_client(client, *, scope="user"):
 
 
 def print_tailscale_snippets(snippets, *, indent="      "):
-    print(f"{indent}On the other Mac, save the token in the Keychain. Print it here with `remctl mcp token`.")
+    print(typeable(f"{indent}On the other Mac, save the token in the Keychain. Print it here with `remctl mcp token`."))
     print(f"{indent}  {snippets['keychain']}")
     print(f"{indent}Then connect Claude Code:")
     print(f"{indent}  {snippets['claude-code']}")
     print(f"{indent}Codex (add to ~/.codex/config.toml):")
     for line in snippets["codex"].splitlines():
         print(f"{indent}  {line}")
-    print(C.dim(f"{indent}Claude Desktop, Hermes, and other clients: remctl mcp config --format tailscale"))
+    print(C.dim(typeable(f"{indent}Claude Desktop, Hermes, and other clients: remctl mcp config --format tailscale")))
 
 
 def print_mcp_result(result, *, removed=False):
@@ -15076,6 +15096,10 @@ def onboarding_step(number, total, title, blurb=()):
         print(C.dim(f"  {line}"))
 
 
+# A command to type, such as `remctl mcp install codex`; not a path or a name like remctl-bridge.
+REMCTL_COMMAND = re.compile(r"(?<![\w/.-])remctl(?= (?:doctor|mcp|onboard|permissions|today)\b)")
+
+
 def onboarding_line(status, text, *, fix=None, indent=2):
     glyph, paint = {
         "ok": ("✓", C.green),
@@ -15084,9 +15108,9 @@ def onboarding_line(status, text, *, fix=None, indent=2):
         "pending": ("○", C.dim),
         "info": ("→", C.dim),
     }[status]
-    print(" " * indent + paint(glyph) + " " + text)
+    print(" " * indent + paint(glyph) + " " + typeable(text))
     if fix:
-        for line in str(fix).splitlines():
+        for line in typeable(str(fix)).splitlines():
             print(" " * (indent + 2) + C.dim(line))
 
 

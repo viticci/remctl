@@ -5,6 +5,7 @@ set -euo pipefail
 
 ORIGINAL_ARGS=("$@")
 BOOTSTRAP=0
+ADD_TO_PATH=0
 RUN_DOCTOR=0
 DRY_RUN=0
 ADOPT_EXISTING=0
@@ -29,6 +30,8 @@ Options:
   --migrate-signing           Allow an identity change; permissions may need onboarding
   --build-output DIRECTORY   Choose the new source-build output directory
   --bootstrap                 Create config and start guided setup in an interactive terminal
+  --add-to-path               Let Terminal find remctl: add the commands folder to the end of
+                              PATH in your login shell's profile, without asking
   --doctor                    Run `remctl doctor` after an authorized upgrade/reinstall
   --dry-run                   Build and verify without publishing or starting the service,
                               and say whether the real install would ask for a password
@@ -78,6 +81,7 @@ while [[ $# -gt 0 ]]; do
         --migrate-signing) MIGRATE_SIGNING=1; shift ;;
         --build-output) [[ $# -ge 2 ]] || exit 2; BUILD_OUTPUT="$2"; shift 2 ;;
         --bootstrap) BOOTSTRAP=1; shift ;;
+        --add-to-path) ADD_TO_PATH=1; shift ;;
         --doctor) RUN_DOCTOR=1; shift ;;
         --dry-run) DRY_RUN=1; shift ;;
         --non-interactive) NON_INTERACTIVE=1; shift ;;
@@ -1262,7 +1266,7 @@ if before["loaded"]:
         raise SystemExit("The MCP HTTP endpoint did not become healthy after reloading.")
 PY
     then
-        fail "The new RemCTL generation is installed, but the MCP HTTP endpoint did not reload. Check 'remctl mcp status' before using it."
+        fail "The new RemCTL generation is installed, but the MCP HTTP endpoint did not reload. Check '$BIN_DIR/remctl mcp status' before using it."
     fi
 fi
 
@@ -1279,7 +1283,7 @@ if [[ "$COMPLETION_SHELL" != "none" ]]; then
     PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/reminders" setup --shell "$COMPLETION_SHELL" >/dev/null 2>&1 || true
 fi
 if [[ "$RUN_DOCTOR" == "1" ]]; then
-    PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/remctl" doctor || echo -e "${YELLOW}Doctor found setup issues. Resolve the reported checks, then rerun 'remctl doctor --for-agent'.${RESET}"
+    PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/remctl" doctor || echo -e "${YELLOW}Doctor found setup issues. Resolve the reported checks, then rerun '$BIN_DIR/remctl doctor --for-agent'.${RESET}"
 fi
 
 echo ""; echo -e "${GREEN}${BOLD}Done!${RESET} RemCTL v$(PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/remctl" --version) installed."
@@ -1289,7 +1293,7 @@ if [[ "$APP_CONTRACT" == "0" ]]; then
     echo -e "${DIM}If you change Full Disk Access, add only '$APP_PATH', restart the host with 'launchctl kickstart -k \"gui/\$(id -u)/$AGENT_LABEL\"', then run '$BIN_DIR/remctl doctor' (agents: '$BIN_DIR/remctl doctor --for-agent --json').${RESET}"
 else
     if [[ "$MIGRATE_SIGNING" == "1" ]]; then
-        echo "Installation complete. Run remctl onboard to check permissions after the signing migration."
+        echo "Installation complete. Run '$BIN_DIR/remctl onboard' to check permissions after the signing migration."
     else
         echo -e "${DIM}Upgrade/reinstall complete. The signed host identity was preserved, so existing permission grants remain valid.${RESET}"
     fi
@@ -1297,13 +1301,58 @@ else
 fi
 echo -e "${DIM}Use '$BIN_DIR/remctl permissions full-disk-access' only to reopen or repair the exact-host Full Disk Access guide.${RESET}"
 echo -e "${DIM}Connect AI apps: '$BIN_DIR/remctl onboard' offers it, or run '$BIN_DIR/remctl mcp install' (Claude Code, Codex, Claude Desktop/Cowork) any time.${RESET}"
-if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then echo -e "${YELLOW}Add $BIN_DIR to PATH, then open a new Terminal window.${RESET}"; fi
 if [[ "$OLD_LAYOUT_RETIRED" == "1" ]]; then
     echo -e "${YELLOW}RemCTL's files moved out of $BIN_DIR. Quit and reopen Claude Desktop, Codex, and any Claude Code sessions that were open during this upgrade; until then, RemCTL's reminder cards won't load there.${RESET}"
 fi
-if [[ "$BOOTSTRAP" == "1" && "$CAPABILITY_SIMULATION" != "1" && "$NON_INTERACTIVE" != "1" && -t 0 && -t 1 ]]; then
+
+# Terminal finds remctl only if the commands folder is on PATH, and a new Mac's
+# PATH doesn't have ~/bin. Guided setup asks before it edits the login shell's
+# profile. The rules are in remctl_runtime.terminal_path, which doctor and
+# onboard use too. A checkout uses its own copy, because --release can install
+# a RemCTL from before 2.10.5, which has none.
+#   terminal_path missing    succeeds if Terminal won't find remctl and a line would fix it
+#   terminal_path add        adds that line, unless Terminal already finds remctl
+#   terminal_path advice     prints the command to try, which works when typed
+terminal_path() {
+    "$CAPABILITY_PYTHON" -B -I -S - "$SCRIPT_DIR" "$CLIENT_DIR" "$BIN_DIR" "$1" <<'PY'
+import sys
+sys.path[:0] = sys.argv[1:3]
+import remctl_runtime
+folder, action = sys.argv[3:]
+path = remctl_runtime.terminal_path(folder)
+missing = bool(path.line) and not path.on_path and not path.in_profile
+if action == "missing":
+    raise SystemExit(0 if missing else 1)
+if action == "advice":
+    print("\n".join(path.advice()))
+elif missing:
+    try:
+        remctl_runtime.add_to_terminal_path(path)
+    except OSError as error:
+        raise SystemExit(f"Could not add {path.folder} to PATH: {error}")
+    print(f"Added {path.folder} to PATH in {path.profile_name}.")
+elif path.on_path:
+    print(f"{path.folder} is already on PATH.")
+elif path.in_profile:
+    print(f"{path.profile_name} already adds {path.folder} to PATH.")
+else:
+    raise SystemExit(f"Could not add {path.folder} to PATH for this shell; add it yourself.")
+PY
+}
+GUIDED=0
+if [[ "$BOOTSTRAP" == "1" && "$NON_INTERACTIVE" != "1" && -t 0 && -t 1 ]]; then GUIDED=1; fi
+echo ""
+if [[ "$GUIDED" == "1" && "$ADD_TO_PATH" != "1" ]] && terminal_path missing; then
+    read -r -p "Add remctl to Terminal's PATH? [Y/n] " answer || answer=n
+    case "$answer" in ""|[Yy]|[Yy][Ee][Ss]) ADD_TO_PATH=1 ;; esac
+fi
+# RemCTL is installed by now, so a profile that can't be edited is only a warning.
+if [[ "$ADD_TO_PATH" == "1" ]]; then terminal_path add || true; fi
+if [[ "$GUIDED" == "1" && "$CAPABILITY_SIMULATION" != "1" ]]; then
     echo "Starting guided setup..."
     if ! PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/remctl" onboard; then
         echo "RemCTL is installed. Finish the reported permission steps, then run '$BIN_DIR/remctl doctor'."
     fi
+else
+    terminal_path advice
 fi

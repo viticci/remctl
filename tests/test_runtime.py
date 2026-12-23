@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import os
 import tempfile
 import unittest
 import stat
@@ -8,6 +9,85 @@ from pathlib import Path
 from unittest import mock
 
 import remctl_runtime
+
+
+class TerminalPathTests(unittest.TestCase):
+    """How setup makes Terminal find remctl (2.10.5)."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.home = Path(temporary.name)
+        self.folder = self.home / "bin"
+        self.folder.mkdir()
+        (self.folder / "remctl").write_text("#!/bin/sh\n")
+        (self.folder / "remctl").chmod(0o755)
+        environment = mock.patch.dict(os.environ, {"HOME": str(self.home), "PATH": "/usr/bin:/bin"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("ZDOTDIR", None)
+        self.use_shell("/bin/zsh")
+
+    def use_shell(self, shell):
+        patcher = mock.patch.object(remctl_runtime.pwd, "getpwuid", return_value=mock.Mock(pw_shell=shell))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_only_a_line_that_puts_the_folder_on_path_counts(self):
+        adds = [
+            'export PATH="$PATH:$HOME/bin"',  # what MailCTL and PhotoCTL write
+            "export PATH=$HOME/bin:/usr/local/bin:$PATH",
+            '[ -d "${HOME}/bin" ] && PATH="${HOME}/bin:$PATH"',
+            f"path+=({self.folder})",
+        ]
+        does_not = [
+            "# export PATH=$HOME/bin:$HOME/.local/bin:/usr/local/bin:$PATH",  # Oh My Zsh's template
+            "export PATH=$PATH:/opt/tools # not $HOME/bin",
+            'export PATH="$PATH:$HOME/bin/tools:$HOME/binary"',
+            "export MANPATH=$HOME/bin",
+            "alias go-bin=$HOME/bin",
+        ]
+        for line, expected in [(line, True) for line in adds] + [(line, False) for line in does_not]:
+            with self.subTest(line=line):
+                (self.home / ".zprofile").write_text(line + "\n")
+                self.assertEqual(remctl_runtime.terminal_path(self.folder).in_profile, expected)
+
+    def test_the_line_goes_last_in_the_file_the_login_shell_reads(self):
+        (self.home / ".profile").write_text("export EDITOR=vi")  # no newline at the end
+        (self.home / "zsh").mkdir()
+        posix = '# Added by the RemCTL installer\nexport PATH="$PATH:$HOME/bin"\n'
+        fish = '# Added by the RemCTL installer\nfish_add_path --path --append "$HOME/bin"\n'
+        for shell, zdotdir, name, expected in [
+            ("/bin/zsh", None, ".zprofile", posix),
+            ("/bin/zsh", self.home / "zsh", "zsh/.zprofile", posix),
+            # A new .bash_profile would stop bash from reading this .profile.
+            ("/bin/bash", None, ".profile", "export EDITOR=vi\n" + posix),
+            ("/opt/homebrew/bin/fish", None, ".config/fish/conf.d/remctl.fish", fish),
+        ]:
+            with self.subTest(shell=shell, name=name):
+                self.use_shell(shell)
+                with mock.patch.dict(os.environ, {"ZDOTDIR": str(zdotdir)} if zdotdir else {}):
+                    remctl_runtime.add_to_terminal_path(remctl_runtime.terminal_path(self.folder))
+                    self.assertTrue(remctl_runtime.terminal_path(self.folder).in_profile)
+                self.assertEqual((self.home / name).read_text(), expected)
+        self.assertFalse((self.home / ".bash_profile").exists())
+
+    def test_the_last_line_of_setup_works_when_typed(self):
+        path = remctl_runtime.terminal_path(self.folder)
+        self.assertEqual(path.advice(), [
+            f"Try it: {self.folder}/remctl today",
+            "To type just remctl, add this line to ~/.zprofile, then open a new Terminal window:",
+            '  export PATH="$PATH:$HOME/bin"',
+        ])
+        remctl_runtime.add_to_terminal_path(path)
+        self.assertEqual(remctl_runtime.terminal_path(self.folder).advice(),
+                         ["Open a new Terminal window, then try: remctl today"])
+        with mock.patch.dict(os.environ, {"PATH": f"/usr/bin:{self.folder}"}):
+            self.assertEqual(remctl_runtime.terminal_path(self.folder).advice(), ["Try it: remctl today"])
+        # A shell or folder we can't write a line for still gets a command that works.
+        self.use_shell("/opt/homebrew/bin/nu")
+        self.assertEqual(remctl_runtime.terminal_path(self.home / "my tools").advice(),
+                         [f"Try it: '{self.home}/my tools/remctl' today"])
 
 
 class RuntimeTests(unittest.TestCase):

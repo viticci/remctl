@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import pwd
 import re
+import shlex
 import shutil
 import socket
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
@@ -198,6 +201,103 @@ def resolve_binary_path(script_path: str, binary_name: str, env_var: str) -> Pat
         return Path(discovered)
 
     return script_dir / binary_name
+
+
+# uninstall.sh looks for this comment and removes it with the line under it.
+PATH_MARKER = "# Added by the RemCTL installer"
+
+
+@dataclass(frozen=True)
+class TerminalPath:
+    """Whether Terminal finds the folder remctl is in, and how to make it."""
+
+    folder: Path
+    on_path: bool  # this process's PATH has the folder
+    profile: Path | None  # the file the login shell reads; None for a shell we don't know
+    line: str | None  # what to add to that file; None if the folder can't be added
+    in_profile: bool  # the file already adds the folder, so a new window will find it
+
+    @property
+    def profile_name(self) -> str:
+        """The profile as a person writes it, such as ~/.zprofile."""
+        home = Path.home()
+        return f"~/{self.profile.relative_to(home)}" if self.profile.is_relative_to(home) else str(self.profile)
+
+    @property
+    def command(self) -> str:
+        """What to type in this window: `remctl`, or its full path if that isn't found."""
+        full = self.folder / "remctl"
+        found = shutil.which("remctl")
+        if found and os.path.realpath(found) == os.path.realpath(full):
+            return "remctl"
+        return shlex.quote(str(full))
+
+    def advice(self) -> list[str]:
+        """The last lines of setup. The command in them works when typed."""
+        if self.in_profile and not self.on_path:
+            return ["Open a new Terminal window, then try: remctl today"]
+        lines = [f"Try it: {self.command} today"]
+        if self.line and not self.on_path:
+            lines += [f"To type just remctl, add this line to {self.profile_name}, then open a new Terminal window:",
+                      f"  {self.line}"]
+        return lines
+
+
+def terminal_path(folder: Path | str) -> TerminalPath:
+    """Look for the commands folder on PATH, then in the login shell's profile."""
+    folder = Path(folder)
+    home = Path.home()
+    real = os.path.realpath(folder)
+    on_path = any(entry and os.path.realpath(entry) == real for entry in os.environ.get("PATH", "").split(os.pathsep))
+    try:
+        shell = Path(pwd.getpwuid(os.getuid()).pw_shell).name
+    except KeyError:
+        shell = ""
+    if shell == "zsh":
+        profile = Path(os.environ.get("ZDOTDIR") or home) / ".zprofile"
+    elif shell == "bash":
+        # bash reads only the first of these, so a new .bash_profile would turn off the others.
+        names = (".bash_profile", ".bash_login", ".profile")
+        profile = next((home / name for name in names if (home / name).exists()), home / names[0])
+    elif shell == "fish":
+        profile = home / ".config" / "fish" / "conf.d" / "remctl.fish"
+    elif shell in ("sh", "dash", "ksh"):
+        profile = home / ".profile"
+    else:
+        profile = None
+
+    text = str(folder)
+    base, rest = ("$HOME", text[len(str(home)):]) if folder.is_relative_to(home) else ("", text)
+    entry = base + rest
+    line = None
+    if profile and not re.search(r'["`$:\\\n]', rest):
+        # Always last, so nothing in the folder can replace a macOS command: MailCTL
+        # installs ~/bin/mail. `fish_add_path --global` would put the folder first.
+        line = f'fish_add_path --path --append "{entry}"' if shell == "fish" else f'export PATH="$PATH:{entry}"'
+    try:
+        lines = profile.read_text(encoding="utf-8", errors="replace").splitlines() if line else []
+    except OSError:
+        lines = []
+    in_profile = False
+    if lines:
+        spellings = "|".join(re.escape(name) for name in {entry, entry.replace("$HOME", "${HOME}"), text})
+        adds_folder = re.compile(
+            rf"(?<![A-Za-z_])(?:PATH\+?=|path\+?=|fish_add_path\s).*?(?<![\w/])(?:{spellings})/?(?=[\s:\"')]|$)")
+        in_profile = any(
+            adds_folder.search(re.split(r"(?:^|\s)#", text_line, maxsplit=1)[0])
+            for text_line in lines)
+    return TerminalPath(folder, on_path, profile, line, in_profile)
+
+
+def add_to_terminal_path(path: TerminalPath) -> None:
+    """Append RemCTL's comment and PATH line to the login shell's profile."""
+    path.profile.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.profile, "a+b") as profile:
+        if profile.tell():
+            profile.seek(-1, os.SEEK_END)
+            if profile.read(1) != b"\n":
+                profile.write(b"\n")
+        profile.write(f"{PATH_MARKER}\n{path.line}\n".encode())
 
 
 def start_of_day(now: datetime | None = None) -> datetime:

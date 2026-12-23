@@ -929,6 +929,71 @@ class InstallerLifecycleTests(unittest.TestCase):
         os.close(master)
         return process.wait(timeout=120), output.decode(errors="replace")
 
+    def new_mac_home(self) -> Path:
+        """An empty home folder and a new Mac's PATH, which has no ~/bin."""
+        home = self.prefix / "home"
+        home.mkdir()
+        self.environment.update(HOME=str(home), PATH="/usr/bin:/bin:/usr/sbin:/sbin")
+        self.environment.pop("ZDOTDIR", None)
+        return home
+
+    def test_guided_install_offers_to_add_the_commands_folder_to_path(self) -> None:
+        home = self.new_mac_home()
+        question, full = b"Add remctl to Terminal's PATH? [Y/n]", f"{self.bin}/remctl today"
+        line = f'export PATH="$PATH:{self.bin}"'
+        profiles = lambda: {path.name: path.read_text() for path in home.glob(".*profile")}
+        guided = ("--bootstrap", "--shell-completions", "none")
+
+        # Never edit a profile without a yes or --add-to-path.
+        code, output = self.run_in_terminal(*guided, answer="n", prompt=question)
+        self.assertEqual((code, profiles()), (0, {}), output)
+        self.assertIn(question.decode(), output)
+        self.assertTrue(output.replace("\r", "").endswith(f"then open a new Terminal window:\n  {line}\n"), output)
+        self.assertIn(f"Try it: {full}", output)
+        code, output = self.run_in_terminal(*guided, "--non-interactive", answer="y", prompt=question)
+        self.assertEqual((code, profiles()), (0, {}), output)
+        self.assertNotIn(question.decode(), output)
+
+        # Return means yes. The question isn't asked again, and the line isn't added twice.
+        code, output = self.run_in_terminal(*guided, answer="", prompt=question)
+        self.assertEqual(code, 0, output)
+        self.assertTrue(output.replace("\r", "").endswith("Open a new Terminal window, then try: remctl today\n"), output)
+        added = profiles()
+        self.assertEqual(list(added.values()), [f"# Added by the RemCTL installer\n{line}\n"])
+        code, output = self.run_in_terminal(*guided, answer="", prompt=question)
+        self.assertNotIn(question.decode(), output)
+        self.run_script(INSTALL, "--shell-completions", "none", "--add-to-path")
+        self.assertEqual(profiles(), added)
+
+        # A new window finds remctl. macOS's own mail command still wins over MailCTL's.
+        other = self.bin / "mail"
+        other.write_text("#!/bin/sh\n")
+        other.chmod(0o755)
+        shell = "/bin/zsh" if ".zprofile" in added else "/bin/bash"
+        found = subprocess.run([shell, "-l", "-c", "command -v remctl mail"], env={"HOME": str(home)},
+                               capture_output=True, text=True)
+        self.assertEqual(found.stdout.split(), [str(self.bin / "remctl"), "/usr/bin/mail"])
+
+    def test_uninstall_keeps_the_path_line_while_another_tool_uses_the_folder(self) -> None:
+        home = self.new_mac_home()
+        self.run_script(INSTALL, "--shell-completions", "none", "--add-to-path")
+        profile = next(home.glob(".*profile"))
+        with_line = "export EDITOR=vi\n" + profile.read_text() + "alias ll='ls -l'\n"
+        profile.write_text(with_line)
+        other = self.bin / "mailctl"
+        other.write_text("#!/bin/sh\n")
+        kept = self.run_script(UNINSTALL)
+        self.assertIn("other commands are in that folder", kept.stdout)
+        self.assertFalse((self.bin / "remctl").exists())
+        self.assertEqual(profile.read_text(), with_line)
+
+        self.run_script(INSTALL, "--shell-completions", "none")
+        other.unlink()
+        self.run_script(UNINSTALL, "--dry-run")
+        self.assertEqual(profile.read_text(), with_line)
+        self.run_script(UNINSTALL)
+        self.assertEqual(profile.read_text(), "export EDITOR=vi\nalias ll='ls -l'\n")
+
     def test_exact_171_install_upgrades_after_a_yes_in_terminal(self) -> None:
         self.make_legacy_171_install()
         before = sha256(self.bin / "remctl")

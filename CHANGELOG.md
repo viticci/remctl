@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.10.5 — 2026-12-23
+
+### Installer
+
+- Setup can make Terminal find `remctl`. On a new Mac, Terminal doesn't look in `~/bin`, where RemCTL puts its commands, so `remctl today` gave "command not found" even though RemCTL was installed. Setup now asks 'Add remctl to Terminal's PATH?' and, after a yes, adds one line to your shell's profile. The folder goes at the end of PATH, so nothing in it can replace a macOS command. `./install.sh --add-to-path` does the same without asking; without a yes or that option, the installer never edits your profile.
+- Setup ends with a command that works when you type it: `remctl today` in a new Terminal window, or the full path if you said no, with the line to add later. The other commands setup suggests, such as `remctl mcp install`, use the full path too until Terminal can find `remctl`.
+- `remctl doctor` shows the exact line to add and the file it goes in, instead of only naming the folder.
+- The uninstaller removes that line, unless other commands are still in the folder. MailCTL and PhotoCTL use `~/bin` too.
+
 ## 2.10.4 — 2026-12-21
 
 ### Fixes

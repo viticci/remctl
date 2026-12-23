@@ -6217,6 +6217,41 @@ class CliTests(unittest.TestCase):
             settings_opened=True,
         )
 
+    def test_setup_hints_use_the_full_path_until_terminal_finds_remctl(self):
+        # On a new Mac ~/bin isn't on PATH, so "Try it: remctl today" gave "command not found".
+        result = {"ok": True, "warnings": 0, "failures": 0, "checks": [], "capabilityHost": self._absent_host_status}
+        codex = {"id": "codex", "name": "Codex", "installed": True, "configured": False}
+        with tempfile.TemporaryDirectory() as tmpdir:
+            link = Path(tmpdir) / "bin" / "remctl"
+            link.parent.mkdir()
+            link.symlink_to(Path(self.remctl.__file__).resolve())
+
+            def output(path):
+                with (
+                    mock.patch.dict(os.environ, {"HOME": tmpdir, "PATH": path, "NO_COLOR": "1"}),
+                    mock.patch.object(self.remctl.sys, "argv", [str(link), "onboard"]),
+                    mock.patch.object(self.remctl, "run_onboarding", return_value=result),
+                    mock.patch.object(self.remctl, "mcp_overview", return_value={"clients": [codex]}),
+                    mock.patch.object(self.remctl, "remctl_tailscale_detect", return_value=None),
+                    mock.patch.object(self.remctl, "onboarding_ask", return_value=False),
+                    mock.patch.object(self.remctl.sys.stdin, "isatty", return_value=True),
+                    contextlib.redirect_stdout(io.StringIO()) as stdout,
+                ):
+                    stdout.isatty = lambda: True
+                    self.remctl.cmd_onboard(SimpleNamespace(json=False))
+                    fix = self.remctl.terminal_path_fix()
+                return stdout.getvalue(), fix
+
+            text, fix = output("/usr/bin:/bin")
+            self.assertIn(f"Skipped Codex. Later: {link} mcp install codex", text)
+            self.assertIn(f"Try it: {link} today", text)
+            self.assertNotRegex(text, r"(?<!/)\bremctl (mcp|today|doctor)")
+            self.assertIn('export PATH="$PATH:$HOME/bin"', text.splitlines()[-1])
+            self.assertIn('export PATH="$PATH:$HOME/bin"', fix)
+            text, _ = output(f"/usr/bin:/bin:{link.parent}")
+            self.assertIn("Skipped Codex. Later: remctl mcp install codex", text)
+            self.assertTrue(text.endswith(" Try it: remctl today\n"), text)
+
     def test_cmd_onboard_json_runs_onboarding_but_suppresses_fda_ui(self):
         result = {
             "ok": True,

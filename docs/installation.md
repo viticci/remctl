@@ -64,7 +64,7 @@ A few options for special cases:
 
 ## Onboarding
 
-`--bootstrap` creates RemCTL's config and, in an interactive Terminal window, goes straight into onboarding. If input or output is redirected, it prints the command to run later instead. You can always start (or resume) onboarding with:
+`--bootstrap` creates RemCTL's config and, in an interactive Terminal window, goes straight into onboarding. First it asks whether to [add `remctl` to Terminal's PATH](#path-and-shell-completion), if Terminal wouldn't find it. If input or output is redirected, it prints the command to run later instead. You can always start (or resume) onboarding with:
 
 ```bash
 remctl onboard
@@ -162,7 +162,7 @@ After an upgrade:
 A scheduled job can update RemCTL from a checkout with nobody at the keyboard:
 
 ```bash
-./install.sh --non-interactive --release 2.10.4
+./install.sh --non-interactive --release 2.10.5
 ```
 
 - `--non-interactive` never prompts and never runs `sudo`. The only step that can need a password is installing a protected Python that the Mac doesn't have yet. Releases often share one, so most updates need none. When an update does need one, the installer stops before changing anything and exits with status 77. Run the installer once in Terminal to enter the password. It also stops, instead of asking, when an older install's files need confirming, and it skips `--bootstrap`'s onboarding.
@@ -261,7 +261,25 @@ Maintainers can still point the legacy developer installer at an existing protec
 
 ## PATH and shell completion
 
-If `remctl` isn't found after installing, the installer printed a line like "Add /Users/you/bin to PATH". Add that folder to your shell profile and open a new Terminal window. `which remctl` shows which copy you're running; if it's `~/.local/bin/remctl`, keep using `PREFIX="$HOME/.local"` for upgrades.
+PATH is the list of folders where Terminal looks for commands. A new Mac's list doesn't include `~/bin`, so typing `remctl` there gives "command not found", even though RemCTL is installed and works in your AI apps.
+
+Guided setup checks for this and asks 'Add remctl to Terminal's PATH?'. If you say yes, it adds this line, under a comment naming RemCTL, to the file your login shell reads (`~/.zprofile` for zsh, the Mac's default):
+
+```bash
+export PATH="$PATH:$HOME/bin"
+```
+
+Then open a new Terminal window. The folder goes last on purpose, so nothing in it can replace one of macOS's own commands. If you say no, setup changes nothing and prints the full path to type, plus the line to add later.
+
+To add it without the question, for example from a script, use `--add-to-path`:
+
+```bash
+./install.sh --add-to-path
+```
+
+Without that option or a yes, the installer never edits your shell's files, and `--non-interactive` never asks. bash and fish get the same treatment: in bash the line goes in the first of `~/.bash_profile`, `~/.bash_login`, and `~/.profile` that exists, and in fish in `~/.config/fish/conf.d/remctl.fish`. If you use a different commands folder, the line names that one.
+
+If `remctl` still isn't found, type its full path followed by `doctor`, as in `~/bin/remctl doctor`. It says what to add and where. `which remctl` shows which copy you're running; if it's `~/.local/bin/remctl`, keep using `PREFIX="$HOME/.local"` for upgrades.
 
 The installer sets up shell completion (`--shell-completions none` skips it). To set it up again:
 
@@ -293,4 +311,6 @@ Then run the uninstaller from a checkout (`./uninstall.sh`) or from inside the i
 ~/Applications/"RemCTL Capability Host.app"/Contents/Resources/Distribution/uninstall.sh
 ```
 
-It checks that every file belongs to RemCTL before removing it. It stops the host and removes the app, the LaunchAgent, the socket, the CLI, and `~/.config/remctl`. `--keep-config` keeps your settings, and `--dry-run` shows the plan without changing anything. It leaves the protected Python and your build certificate in place, and it doesn't edit your shell profile or revoke macOS permissions.
+It checks that every file belongs to RemCTL before removing it. It stops the host and removes the app, the LaunchAgent, the socket, the CLI, and `~/.config/remctl`. `--keep-config` keeps your settings, and `--dry-run` shows the plan without changing anything. It leaves the protected Python and your build certificate in place, and it doesn't revoke macOS permissions.
+
+If the installer added its line to your shell's profile, the uninstaller removes that line, unless something else is still in the commands folder. MailCTL and PhotoCTL use `~/bin` too, and removing the line would stop Terminal finding them.

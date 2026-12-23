@@ -16,7 +16,9 @@ Options:
 
 PREFIX, REMCTL_BIN_DIR, REMCTL_APP_DIR, and REMCTL_LAUNCH_AGENT_DIR select
 the same destinations as install.sh. Without them, the uninstaller finds the
-installed RemCTL from its LaunchAgent. Full Disk Access, Reminders, and Automation
+installed RemCTL from its LaunchAgent. A PATH line that install.sh added to your
+shell's profile is removed too, unless the commands folder holds other commands.
+Full Disk Access, Reminders, and Automation
 grants for the signed RemCTL Capability Host are left unchanged.
 EOF
 }
@@ -502,9 +504,11 @@ remove_alias() {
     fi
 }
 
+REMOVED_BIN_DIRS=()
 for bin_dir in "${BIN_DIRS[@]}"; do
     bin_owned "$bin_dir" || continue
     [[ -d "$bin_dir" ]] || continue
+    REMOVED_BIN_DIRS+=("$bin_dir")
     echo -e "${BLUE}→${RESET} Checking $bin_dir"
     for name in "${FILES[@]}"; do
         case "$name" in rctl|reminders|.remctl-install-manifest.json) continue ;; esac
@@ -524,6 +528,7 @@ done
 
 if [[ "$CLIENT_OWNED" == "1" ]]; then
     echo -e "${BLUE}→${RESET} Checking $CLIENT_DIR"
+    if [[ -n "$RECORDED_BIN_DIR" ]]; then REMOVED_BIN_DIRS+=("$RECORDED_BIN_DIR"); fi
     # The commands' links, only where they still point at this install.
     if [[ -n "$RECORDED_BIN_DIR" && -L "$RECORDED_BIN_DIR/remctl" && "$(readlink "$RECORDED_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]; then
         remove_file "$RECORDED_BIN_DIR/remctl"
@@ -544,6 +549,48 @@ if [[ "$CLIENT_OWNED" == "1" ]]; then
     remove_file "$CLIENT_MANIFEST"
     remove_empty_dir "$CLIENT_DIR"
 fi
+
+# The two lines install.sh added to the login shell's profile (add_to_terminal_path
+# in remctl_runtime.py). They stay while the commands folder holds anything else:
+# MailCTL and PhotoCTL use the same folder, and may rely on RemCTL's line.
+remove_path_lines() {
+    "$UNINSTALL_PYTHON" -B -I -S - "$1" "$DRY_RUN" <<'PY'
+import os, sys
+folder, dry_run = sys.argv[1].rstrip("/"), sys.argv[2] == "1"
+home = os.path.expanduser("~")
+entry = "$HOME" + folder[len(home):] if folder.startswith(home + "/") else folder
+marker = b"# Added by the RemCTL installer"
+added = {f'export PATH="$PATH:{entry}"'.encode(), f'fish_add_path --path --append "{entry}"'.encode()}
+fish = os.path.join(home, ".config/fish/conf.d/remctl.fish")
+zsh = os.path.join(os.environ.get("ZDOTDIR") or home, ".zprofile")
+others = [name for name in (os.listdir(folder) if os.path.isdir(folder) else []) if name != ".DS_Store"]
+if dry_run:
+    others = [name for name in others if name not in ("remctl", "rctl", "reminders")]
+for profile in dict.fromkeys([zsh, *(os.path.join(home, name) for name in (".zprofile", ".bash_profile", ".bash_login", ".profile")), fish]):
+    try:
+        with open(profile, "rb") as file: lines = file.read().splitlines(keepends=True)
+        kept, index = [], 0
+        while index < len(lines):
+            if lines[index].rstrip(b"\r\n") == marker and index + 1 < len(lines) and lines[index + 1].rstrip(b"\r\n") in added:
+                index += 2
+            else:
+                kept.append(lines[index]); index += 1
+        if len(kept) == len(lines): continue
+        if others:
+            print(f"  kept {folder} on PATH in {profile}, because other commands are in that folder")
+        elif dry_run:
+            print(f"  would remove {folder} from PATH in {profile}")
+        else:
+            if profile == fish and not kept: os.unlink(profile)
+            else:
+                # Written in place, so the file keeps its permissions and links.
+                with open(profile, "r+b") as file: file.write(b"".join(kept)); file.truncate()
+            print(f"  removed {folder} from PATH in {profile}")
+    except FileNotFoundError: continue
+    except OSError as error: print(f"  could not take {folder} off PATH in {profile}: {error}", file=sys.stderr)
+PY
+}
+for bin_dir in ${REMOVED_BIN_DIRS[@]+"${REMOVED_BIN_DIRS[@]}"}; do remove_path_lines "$bin_dir"; done
 
 if [[ -e "$AGENT_PATH" || -L "$AGENT_PATH" ]]; then
     agent_owned || fail "Refusing to remove a LaunchAgent that does not match the RemCTL contract: $AGENT_PATH"

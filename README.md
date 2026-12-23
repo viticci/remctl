@@ -35,7 +35,7 @@ remctl doctor
 
 One more is optional: Contacts, which RemCTL uses only to look up a person by name when you set When Messaging a Person. Setup doesn't ask for it. Run `remctl permissions contacts` when you want it; phone numbers and email addresses work without it.
 
-If you quit setup early, pick it up again with `remctl onboard`. If `remctl` isn't found, the installer tells you which folder to add to your PATH (usually `~/bin`). [Installation](docs/installation.md) covers custom paths, permissions by hand, and troubleshooting.
+If you quit setup early, pick it up again with `remctl onboard`. Terminal finds `remctl` only if its folder (usually `~/bin`) is on your PATH, so setup offers to add it; if you said no, it shows the full path to type instead. [Installation](docs/installation.md) covers custom paths, permissions by hand, and troubleshooting.
 
 #### Why 'Choose Folders' doesn't work
 
