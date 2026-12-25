@@ -74,16 +74,18 @@ Onboarding explains each step, asks before changing anything, and skips what's a
 
 1. **macOS permissions.** The host needs three: Reminders and Automation (both standard macOS prompts), and Full Disk Access, which has no prompt. If Full Disk Access is missing, RemCTL opens a helper that shows the exact app to add. See [Permissions](#permissions).
 2. **Health check.** RemCTL confirms the host is ready and reads today's reminders.
-3. **AI apps.** RemCTL checks the Claude Code command, the Codex app or command, Claude Desktop, and existing MCP connections. An enabled [Codex plugin](desktop-plugin.md) is reported as connected even without the `codex` command. If only the Codex app is installed, onboarding directs you to its plugin settings. ChatGPT is outside this automatic setup step. See [the MCP guide](mcp.md) for the supported connection routes.
+3. **AI apps.** RemCTL checks the Claude Code command, the Codex app or command, Claude Desktop, Antigravity, and existing MCP connections. An enabled [Codex plugin](desktop-plugin.md) is reported as connected even without the `codex` command. If only the Codex app is installed, onboarding directs you to its plugin settings. ChatGPT is outside this automatic setup step. See [the MCP guide](mcp.md) for the supported connection routes.
 4. **Other devices.** Only if Tailscale is installed: RemCTL offers to serve its tools to your other devices over your tailnet. The default answer is no.
 
 `--no-mcp` skips steps 3 and 4, and `--no-tailscale` skips step 4. `--json` runs the permission checks and reports everything without asking questions.
+
+You can press Ctrl-C at any point. RemCTL stays installed, and setup ends with a command to try.
 
 If you skip onboarding, the first data command you run (say, `remctl today`) runs step 1 for you. `REMCTL_SKIP_ONBOARD=1` turns that off.
 
 ## Permissions
 
-The Capability Host is the only app that needs permissions. The terminal, scripts, AI apps, and the MCP server all go through it over a socket only your user account can reach. Don't grant Reminders, Automation, or Full Disk Access to Terminal, Python, Codex, Claude, or Hermes; they don't need it.
+The Capability Host is the only app that needs permissions. The terminal, scripts, AI apps, and the MCP server all go through it over a socket only your user account can reach. Don't grant Reminders, Automation, or Full Disk Access to Terminal, Python, Codex, Claude, Antigravity, Gemini, or Hermes; they don't need it.
 
 `remctl doctor` checks everything. For scripts and agents, `remctl doctor --for-agent --json` reports two things: `access.direct` (what the current process could do by itself) and `access.effective` (what RemCTL can do through the host). Only `access.effective` matters. A blocked direct result is normal.
 
@@ -162,7 +164,7 @@ After an upgrade:
 A scheduled job can update RemCTL from a checkout with nobody at the keyboard:
 
 ```bash
-./install.sh --non-interactive --release 2.10.5
+./install.sh --non-interactive --release 2.11.0
 ```
 
 - `--non-interactive` never prompts and never runs `sudo`. The only step that can need a password is installing a protected Python that the Mac doesn't have yet. Releases often share one, so most updates need none. When an update does need one, the installer stops before changing anything and exits with status 77. Run the installer once in Terminal to enter the password. It also stops, instead of asking, when an older install's files need confirming, and it skips `--bootstrap`'s onboarding.
@@ -304,6 +306,8 @@ remctl mcp uninstall
 codex plugin remove remctl@remctl-local
 codex plugin marketplace remove remctl-local
 ```
+
+If you added RemCTL to the [Gemini app for Mac](mcp.md#gemini-app-for-mac), remove it there too; `remctl mcp uninstall` can't.
 
 Then run the uninstaller from a checkout (`./uninstall.sh`) or from inside the installed app:
 

@@ -1300,7 +1300,7 @@ else
     echo -e "${DIM}Run '$BIN_DIR/remctl doctor' (agents: '$BIN_DIR/remctl doctor --for-agent --json'). Run '$BIN_DIR/remctl onboard' only if doctor reports host permission trouble.${RESET}"
 fi
 echo -e "${DIM}Use '$BIN_DIR/remctl permissions full-disk-access' only to reopen or repair the exact-host Full Disk Access guide.${RESET}"
-echo -e "${DIM}Connect AI apps: '$BIN_DIR/remctl onboard' offers it, or run '$BIN_DIR/remctl mcp install' (Claude Code, Codex, Claude Desktop/Cowork) any time.${RESET}"
+echo -e "${DIM}Connect AI apps: '$BIN_DIR/remctl onboard' offers it, or run '$BIN_DIR/remctl mcp install' (Claude Code, Codex, Claude Desktop/Cowork, Antigravity) any time.${RESET}"
 if [[ "$OLD_LAYOUT_RETIRED" == "1" ]]; then
     echo -e "${YELLOW}RemCTL's files moved out of $BIN_DIR. Quit and reopen Claude Desktop, Codex, and any Claude Code sessions that were open during this upgrade; until then, RemCTL's reminder cards won't load there.${RESET}"
 fi
@@ -1339,18 +1339,25 @@ else:
     raise SystemExit(f"Could not add {path.folder} to PATH for this shell; add it yourself.")
 PY
 }
+# RemCTL is installed. From here Ctrl-C answers a question or stops setup, and
+# the installer still says how to use RemCTL.
+trap : INT
 GUIDED=0
 if [[ "$BOOTSTRAP" == "1" && "$NON_INTERACTIVE" != "1" && -t 0 && -t 1 ]]; then GUIDED=1; fi
 echo ""
 if [[ "$GUIDED" == "1" && "$ADD_TO_PATH" != "1" ]] && terminal_path missing; then
-    read -r -p "Add remctl to Terminal's PATH? [Y/n] " answer || answer=n
+    # In a subshell, because bash 3.2 goes on reading after a trapped Ctrl-C.
+    answer="$(read -r -p "Add remctl to Terminal's PATH? [Y/n] " && printf '%s' "$REPLY")" || { answer=n; echo; }
     case "$answer" in ""|[Yy]|[Yy][Ee][Ss]) ADD_TO_PATH=1 ;; esac
 fi
 # RemCTL is installed by now, so a profile that can't be edited is only a warning.
 if [[ "$ADD_TO_PATH" == "1" ]]; then terminal_path add || true; fi
 if [[ "$GUIDED" == "1" && "$CAPABILITY_SIMULATION" != "1" ]]; then
     echo "Starting guided setup..."
-    if ! PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/remctl" onboard; then
+    onboard_result=0
+    PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/remctl" onboard || onboard_result=$?
+    # After Ctrl-C (130), onboard has already said how to use RemCTL and finish setup.
+    if [[ "$onboard_result" != "0" && "$onboard_result" != "130" ]]; then
         echo "RemCTL is installed. Finish the reported permission steps, then run '$BIN_DIR/remctl doctor'."
     fi
 else

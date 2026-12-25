@@ -11,7 +11,7 @@ every macOS permission exactly as it does for a terminal caller.
 The module also contains the MCP Apps (``io.modelcontextprotocol/ui``) wiring
 for the reminders widget, the ``reminders`` skill served through the Skills
 extension (``io.modelcontextprotocol/skills``), and the helpers ``remctl mcp install`` uses to
-register the server with Claude Code, Codex, Claude Desktop/Cowork, and other
+register the server with Claude Code, Codex, Claude Desktop/Cowork, Antigravity, and other
 clients without hand-editing configuration files.
 """
 
@@ -2307,8 +2307,19 @@ def icon_data_uri(path: Path | None) -> list[dict[str, Any]]:
 
 # ── Client registration ──────────────────────────────────────────────────────
 
-CLIENT_IDS = ("claude-code", "codex", "claude-desktop", "other")
+CLIENT_IDS = ("claude-code", "codex", "claude-desktop", "antigravity", "other")
 CLAUDE_DESKTOP_CONFIG = Path.home() / "Library" / "Application Support" / "Claude" / "claude_desktop_config.json"
+# The Antigravity app, its IDE, and its `agy` command all read this file. The
+# Gemini app for Mac does too, but its sandbox stops RemCTL from starting, so an
+# entry here doesn't connect Gemini. docs/mcp.md has the steps for that.
+ANTIGRAVITY_CONFIG = Path.home() / ".gemini" / "config" / "mcp_config.json"
+# What Antigravity itself saves in a server's entry. The rest of the entry says
+# how to start the server, which is for RemCTL to write.
+ANTIGRAVITY_SETTINGS = ("disabled", "enabledTools", "disabledTools", "tools", "timeoutSeconds")
+ANTIGRAVITY_OFF_NOTE = (
+    "RemCTL is turned off in Antigravity. Turn it on in Antigravity's MCP settings, "
+    f"or run `agy mcp enable {SERVER_NAME}`."
+)
 # The same profile directories the claude and codex CLIs use, so a status check
 # reads the config that `claude mcp add` and `codex mcp add` write.
 _CLAUDE_DIR = Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser() if os.environ.get("CLAUDE_CONFIG_DIR") else None
@@ -2430,6 +2441,11 @@ def detect_clients() -> list[dict[str, Any]]:
         (path for path in (Path("/Applications/Claude.app"), Path.home() / "Applications" / "Claude.app") if path.is_dir()),
         None,
     )
+    # Not ~/.gemini itself: Gemini CLI keeps its settings there too.
+    antigravity = find_client_cli("agy") or next(
+        (str(path) for name in ("antigravity", "antigravity-cli") if (path := Path.home() / ".gemini" / name).is_dir()),
+        None,
+    )
     return [
         {"id": "claude-code", "name": "Claude Code", "installed": bool(claude), "detail": claude or "claude CLI not on PATH"},
         {"id": "codex", "name": "Codex", "installed": bool(codex or codex_app), "cliInstalled": bool(codex),
@@ -2440,6 +2456,8 @@ def detect_clients() -> list[dict[str, Any]]:
             "installed": desktop_app is not None,
             "detail": str(desktop_app) if desktop_app else "Claude.app not found",
         },
+        {"id": "antigravity", "name": "Antigravity", "installed": bool(antigravity),
+         "detail": antigravity or "Antigravity not found; agy CLI not on PATH"},
     ]
 
 
@@ -2576,7 +2594,7 @@ def _read_json_config(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     try:
-        value = json.loads(path.read_text(encoding="utf-8") or "{}")
+        value = json.loads(path.read_text(encoding="utf-8").strip() or "{}")
     except ValueError as exc:
         raise ValueError(f"{path} is not valid JSON: {exc}") from exc
     if not isinstance(value, dict):
@@ -2610,42 +2628,68 @@ def _write_json_config(path: Path, value: dict[str, Any]) -> Path | None:
     return backup
 
 
-def install_claude_desktop(cli_path: Path, *, config_path: Path | None = None) -> dict[str, Any]:
-    """Merge the server into Claude Desktop's config, which Cowork also bridges."""
+def _install_in_json_config(client: str, cli_path: Path, path: Path, *, note: str, keep: tuple[str, ...] = ()) -> dict[str, Any]:
+    """Write RemCTL's entry in an app's `mcpServers` file. `keep` names the entry's keys that belong to the app."""
 
-    path = config_path or CLAUDE_DESKTOP_CONFIG
     try:
         config = _read_json_config(path)
     except ValueError as exc:
-        return {"client": "claude-desktop", "ok": False, "error": str(exc)}
+        return {"client": client, "ok": False, "error": str(exc)}
     command, args = server_command(cli_path)
     servers = config.get("mcpServers")
     if not isinstance(servers, dict):
         servers = {}
-    servers[SERVER_NAME] = {"command": command, "args": args}
+    current = servers.get(SERVER_NAME)
+    kept = {key: current[key] for key in keep if key in current} if isinstance(current, dict) else {}
+    servers[SERVER_NAME] = {"command": command, "args": args, **kept}
     config["mcpServers"] = servers
     backup = _write_json_config(path, config)
-    return {
-        "client": "claude-desktop",
-        "ok": True,
-        "path": str(path),
-        "backup": str(backup) if backup else None,
-        "note": "Quit and reopen Claude Desktop. The server then appears in Claude chats and in Cowork on this Mac.",
-    }
+    return {"client": client, "ok": True, "path": str(path), "backup": str(backup) if backup else None, "note": note}
 
 
-def remove_claude_desktop(*, config_path: Path | None = None) -> dict[str, Any]:
-    path = config_path or CLAUDE_DESKTOP_CONFIG
+def _remove_from_json_config(client: str, path: Path) -> dict[str, Any]:
     try:
         config = _read_json_config(path)
     except ValueError as exc:
-        return {"client": "claude-desktop", "ok": False, "error": str(exc)}
+        return {"client": client, "ok": False, "error": str(exc)}
     servers = config.get("mcpServers")
     if not isinstance(servers, dict) or SERVER_NAME not in servers:
-        return {"client": "claude-desktop", "ok": True, "path": str(path), "note": "RemCTL was not configured."}
+        return {"client": client, "ok": True, "path": str(path), "note": "RemCTL was not configured."}
     del servers[SERVER_NAME]
     backup = _write_json_config(path, config)
-    return {"client": "claude-desktop", "ok": True, "path": str(path), "backup": str(backup) if backup else None}
+    return {"client": client, "ok": True, "path": str(path), "backup": str(backup) if backup else None}
+
+
+def install_claude_desktop(cli_path: Path, *, config_path: Path | None = None) -> dict[str, Any]:
+    """Merge the server into Claude Desktop's config, which Cowork also bridges."""
+
+    return _install_in_json_config(
+        "claude-desktop", cli_path, config_path or CLAUDE_DESKTOP_CONFIG,
+        note="Quit and reopen Claude Desktop. The server then appears in Claude chats and in Cowork on this Mac.")
+
+
+def remove_claude_desktop(*, config_path: Path | None = None) -> dict[str, Any]:
+    return _remove_from_json_config("claude-desktop", config_path or CLAUDE_DESKTOP_CONFIG)
+
+
+def _turned_off(server: Any) -> bool:
+    return isinstance(server, dict) and server.get("disabled") is True
+
+
+def install_antigravity(cli_path: Path, *, config_path: Path | None = None) -> dict[str, Any]:
+    """Merge the server into Antigravity's config, keeping the tools and switches set in Antigravity."""
+
+    path = config_path or ANTIGRAVITY_CONFIG
+    result = _install_in_json_config(
+        "antigravity", cli_path, path, keep=ANTIGRAVITY_SETTINGS,
+        note="Restart Antigravity, or start a new `agy` session, to load the tools.")
+    if result["ok"] and _turned_off(_read_json_config(path)["mcpServers"][SERVER_NAME]):
+        result.update(disabled=True, note=ANTIGRAVITY_OFF_NOTE)
+    return result
+
+
+def remove_antigravity(*, config_path: Path | None = None) -> dict[str, Any]:
+    return _remove_from_json_config("antigravity", config_path or ANTIGRAVITY_CONFIG)
 
 
 def _toml_has_server(text: str) -> bool:
@@ -2806,13 +2850,14 @@ def _same_cli_args(args: Any, expected: list[str]) -> bool:
 
 def registration_status(cli_path: Path | None = None, *, claude_config: Path | None = None,
                         codex_config: Path | None = None, desktop_config: Path | None = None,
-                        claude_settings: Path | None = None) -> list[dict[str, Any]]:
+                        claude_settings: Path | None = None, antigravity_config: Path | None = None) -> list[dict[str, Any]]:
     """Read each client's configuration directly; no client process is spawned.
 
     `configured` means a RemCTL server in the client's config: user-wide, Claude
     Code's local scope, or a known project's own file (`scope` and `project` say
     which, and `path` names that file). `plugin` names the RemCTL plugin when the
-    client runs one, which brings its own server.
+    client runs one, which brings its own server. `disabled` means the server is
+    connected but turned off in the app.
     """
 
     entries: list[dict[str, Any]] = []
@@ -2864,16 +2909,18 @@ def registration_status(cli_path: Path | None = None, *, claude_config: Path | N
                 codex_entry.update(_project_server(trusted, ".codex/config.toml", _codex_server_entry) or {})
     entries.append(codex_entry)
 
-    desktop_path = desktop_config or CLAUDE_DESKTOP_CONFIG
-    desktop_entry: dict[str, Any] = {"client": "claude-desktop", "configured": False, "path": str(desktop_path)}
-    try:
-        config = _read_json_config(desktop_path)
-        servers = config.get("mcpServers") if isinstance(config.get("mcpServers"), dict) else {}
-        if SERVER_NAME in servers:
-            desktop_entry.update(configured=True, server=servers[SERVER_NAME])
-    except ValueError as exc:
-        desktop_entry["error"] = str(exc)
-    entries.append(desktop_entry)
+    for client, path in (("claude-desktop", desktop_config or CLAUDE_DESKTOP_CONFIG),
+                         ("antigravity", antigravity_config or ANTIGRAVITY_CONFIG)):
+        entry: dict[str, Any] = {"client": client, "configured": False, "path": str(path)}
+        try:
+            servers = _read_json_config(path).get("mcpServers")
+            if isinstance(servers, dict) and SERVER_NAME in servers:
+                entry.update(configured=True, server=servers[SERVER_NAME])
+                if client == "antigravity" and _turned_off(servers[SERVER_NAME]):
+                    entry["disabled"] = True
+        except ValueError as exc:
+            entry["error"] = str(exc)
+        entries.append(entry)
 
     for entry in entries:
         # User scope only: install leaves a local or project server alone.

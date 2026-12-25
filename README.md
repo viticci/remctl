@@ -84,11 +84,14 @@ RemCTL includes an MCP server (MCP, or Model Context Protocol, is the standard A
 ```bash
 remctl mcp install                          # every supported app on this Mac
 remctl mcp install claude-desktop  # Claude Desktop and Cowork; restart Claude afterwards
+remctl mcp install antigravity              # the Antigravity app and its agy command
 remctl mcp bundle --open                    # or install it as a one-click Claude Desktop extension
 remctl mcp status
 ```
 
 AI apps can read, create, edit, complete, and delete reminders and lists, search with paging, and restore reminders from Recently Deleted. Apps that support MCP Apps also get an interactive reminders widget, and apps on MCP revision 2026-07-28 get a `reminders` skill that teaches them how to use the tools. To use RemCTL from Claude Code, Codex, or Claude Desktop on another computer, `remctl mcp install tailscale` serves the same tools over your private Tailscale network.
+
+In some accounts, the Gemini app for Mac can run local servers. If yours can, you can [add RemCTL in the app](docs/mcp.md#gemini-app-for-mac).
 
 The [MCP guide](docs/mcp.md) has the full tool list and troubleshooting. There's also a guide for [Hermes Agent](docs/hermes.md).
 

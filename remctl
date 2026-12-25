@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""remctl — Power-user Reminders CLI v2.10.5
+"""remctl — Power-user Reminders CLI v2.11.0
 
 Normal installed commands run through the signed RemCTL Capability Host, which
 owns database, Reminders, and Automation access. The client supports Python
@@ -69,7 +69,7 @@ try:
 except ImportError:
     _cal = None
 
-VERSION = "2.10.5"
+VERSION = "2.11.0"
 PRIVATE_PROTOCOL_VERSION = 2
 RECOVERY_PRIVATE_PROTOCOL_VERSION = 3
 SMART_LIST_SECTION_PRIVATE_PROTOCOL_VERSION = 4
@@ -7607,7 +7607,7 @@ def maybe_run_first_launch_onboarding(args):
                 print_permission_helper_opened()
             else:
                 print_capability_host_full_disk_access_guidance(host_status, settings_opened=False)
-    print(C.dim("Connect Claude Code, Codex, or Claude Desktop to RemCTL with `remctl mcp install`."))
+    print(C.dim("Connect Claude Code, Codex, Claude Desktop, or Antigravity to RemCTL with `remctl mcp install`."))
     print()
     return result
 
@@ -14368,7 +14368,8 @@ def gather_doctor_checks(capability_host=None):
     else:
         mcp_clients = overview["clients"]
         tailscale = overview.get("tailscale") or {}
-        connected = [client["name"] + " (plugin)" if client.get("plugin") else mcp_client_label(client)
+        connected = [client["name"] + (" (plugin)" if client.get("plugin") else " (turned off in the app)")
+                     if client.get("plugin") or client.get("disabled") else mcp_client_label(client)
                      for client in mcp_clients if client["configured"] and client.get("current") is not False]
         stale = [client for client in mcp_clients if client["configured"] and client.get("current") is False]
         installed = [client["name"] for client in mcp_clients if client["installed"]]
@@ -14589,6 +14590,27 @@ def cmd_doctor(a):
 
 
 def cmd_onboard(a):
+    """Guided setup. After Ctrl-C it still says how to use RemCTL and how to finish."""
+    try:
+        run_guided_onboarding(a)
+    except KeyboardInterrupt:
+        if not getattr(a, "json", False):
+            print("\n")
+            print(C.bold("Setup stopped.") + " RemCTL is installed.")
+            onboarding_line("info", "Finish setup any time with: remctl onboard")
+            print_terminal_path_advice()
+        sys.exit(130)
+
+
+def print_terminal_path_advice():
+    """End setup with a command that works when typed."""
+    first, *rest = terminal_path(public_command_dir()).advice()
+    print(f"  {C.dim('→')} {first}")
+    for line in rest:
+        print(f"    {line}")
+
+
+def run_guided_onboarding(a):
     result = run_onboarding(auto=False)
     skip_mcp = getattr(a, "no_mcp", False)
     skip_tailscale = skip_mcp or getattr(a, "no_tailscale", False)
@@ -14664,7 +14686,7 @@ def cmd_onboard(a):
     step = 3
     if not skip_mcp:
         onboarding_step(step, total, "Connect your AI apps", [
-            "Claude Code, Codex, and Claude Desktop get typed reminder tools through RemCTL's MCP server.",
+            "Claude Code, Codex, Claude Desktop, and Antigravity get typed reminder tools through RemCTL's MCP server.",
             "Each app is registered through its own settings; you never edit config files by hand.",
         ])
         mcp_results = offer_mcp_connections(cli_path, interactive=interactive)
@@ -14689,13 +14711,12 @@ def cmd_onboard(a):
         onboarding_line("info", "Quit and reopen Claude Desktop so it picks up RemCTL (Cowork too).")
     if any(item.get("client") == "claude-code" and item.get("ok") for item in mcp_results):
         onboarding_line("info", "New Claude Code sessions see RemCTL; in an open session run /mcp.")
+    if any(item.get("client") == "antigravity" and item.get("ok") and not item.get("disabled") for item in mcp_results):
+        onboarding_line("info", "Restart Antigravity, or start a new agy session, so it picks up RemCTL.")
     if tailscale_result and tailscale_result.get("ok"):
         onboarding_line("info", "On another Mac, run the commands above. Reprint them: remctl mcp config --format tailscale")
     onboarding_line("info", "Check everything later with: remctl doctor")
-    first, *rest = terminal_path(public_command_dir()).advice()
-    print(f"  {C.dim('→')} {first}")
-    for line in rest:
-        print(f"    {line}")
+    print_terminal_path_advice()
     if result["failures"]:
         sys.exit(1)
 
@@ -14860,7 +14881,7 @@ def cmd_setup(a):
   1. remctl onboard   # request host access and open the FDA guide if needed
   2. After any FDA change, restart the signed host
   3. remctl doctor --for-agent   # verify after the restart
-  4. remctl mcp install          # connect Claude Code, Codex, Claude Desktop/Cowork (onboard offers this)
+  4. remctl mcp install          # connect Claude Code, Codex, Claude Desktop/Cowork, Antigravity (onboard offers this)
      remctl mcp install tailscale   # optional: serve to your other devices over Tailscale
 Unchanged existing install:
   1. remctl doctor --for-agent
@@ -14875,12 +14896,13 @@ Upgrade or reinstall: run ./install.sh first, then follow the checks above
 
 # ── MCP server and client connections ────────────────────────────────────────
 
-MCP_CLIENTS = ("claude-code", "codex", "claude-desktop", "tailscale", "other", "all")
+MCP_CLIENTS = ("claude-code", "codex", "claude-desktop", "antigravity", "tailscale", "other", "all")
 
 MCP_CLIENT_LABELS = {
     "claude-code": "Claude Code",
     "codex": "Codex",
     "claude-desktop": "Claude Desktop and Cowork",
+    "antigravity": "Antigravity",
     "tailscale": "Your other devices (Tailscale)",
     "other": "Other MCP clients",
 }
@@ -14928,6 +14950,8 @@ def mcp_stale_reason(client):
 
 
 def mcp_connected_text(client):
+    if client.get("disabled"):
+        return "connected, but turned off"
     return "connected through the RemCTL plugin" if client.get("plugin") else "connected"
 
 
@@ -14965,6 +14989,8 @@ def mcp_overview(cli_path=None):
             "current": entry.get("current"),
             "staleReason": entry.get("staleReason"),
             "configPath": entry.get("path"),
+            # Only for an app where RemCTL is switched off, such as `agy mcp disable remctl`.
+            **({"disabled": True} if entry.get("disabled") else {}),
         })
     command, args = remctl_mcp.server_command(cli_path)
     return {"server": {"command": [command, *args]}, "clients": clients, "tailscale": remctl_mcp.tailscale_overview()}
@@ -14979,6 +15005,8 @@ def mcp_install_client(client, cli_path, *, scope="user", port=None):
         return remctl_mcp.install_codex(cli_path)
     if client == "claude-desktop":
         return remctl_mcp.install_claude_desktop(cli_path)
+    if client == "antigravity":
+        return remctl_mcp.install_antigravity(cli_path)
     if client == "other":
         return {"client": "other", "ok": True, "snippets": remctl_mcp.config_snippets(cli_path, public_cli=mcp_public_cli_path())}
     if client == "tailscale":
@@ -14995,6 +15023,8 @@ def mcp_remove_client(client, *, scope="user"):
         return remctl_mcp.remove_codex()
     if client == "claude-desktop":
         return remctl_mcp.remove_claude_desktop()
+    if client == "antigravity":
+        return remctl_mcp.remove_antigravity()
     if client == "tailscale":
         return remctl_mcp.remove_tailscale()
     return {"client": client, "ok": True, "note": "Nothing to remove for this client."}
@@ -15040,7 +15070,7 @@ def print_mcp_result(result, *, removed=False):
         print(C.bold("Other MCP clients"))
         print("  Add a stdio server that runs:")
         print(f"    {snippets.get('command')}")
-        print("  JSON (Claude Desktop, Cursor, VS Code, Windsurf, and similar):")
+        print("  JSON (Claude Desktop, Antigravity, Cursor, VS Code, Windsurf, and similar):")
         for line in str(snippets.get("json", "")).splitlines():
             print(f"    {line}")
         print("  TOML (Codex config.toml):")
@@ -15145,17 +15175,22 @@ def onboarding_today_count(cli_path):
 
 def offer_mcp_connections(cli_path, *, interactive=True):
     """Onboarding step: connect the AI apps found on this Mac, one question each."""
+    import remctl_mcp
+
     overview = mcp_overview(cli_path)
     detected = [client for client in overview["clients"] if client["installed"] or client["configured"]]
     results = []
     if not detected:
-        onboarding_line("info", "No Claude Code command, Codex app or command, Claude Desktop app, or existing MCP connection found.")
+        onboarding_line("info", "No Claude Code command, Codex app or command, Claude Desktop app, Antigravity, or existing MCP connection found.")
         onboarding_line("info", "Any other MCP client can connect with the snippet from `remctl mcp config`.")
         return results
     for client in detected:
         label = client["name"]
         if client["configured"] and client.get("current") is not False:
-            onboarding_line("ok", f"{label}: {mcp_connected_text(client)}")
+            if client.get("disabled"):
+                onboarding_line("warn", f"{label}: {mcp_connected_text(client)}", fix=remctl_mcp.ANTIGRAVITY_OFF_NOTE)
+            else:
+                onboarding_line("ok", f"{label}: {mcp_connected_text(client)}")
             continue
         if client["id"] == "codex" and client.get("cliInstalled") is False:
             onboarding_line("pending", f"{label}: {'connected twice' if client.get('staleReason') == 'duplicate' else 'not connected'}",
@@ -15179,7 +15214,7 @@ def offer_mcp_connections(cli_path, *, interactive=True):
         result = mcp_install_client(client["id"], cli_path)
         results.append(result)
         if result.get("ok"):
-            onboarding_line("ok", f"{label}: {mcp_connected_text(result)}", fix=result.get("note"))
+            onboarding_line("warn" if result.get("disabled") else "ok", f"{label}: {mcp_connected_text(result)}", fix=result.get("note"))
         else:
             onboarding_line("fail", f"{label}: {result.get('error')}")
     return results
@@ -15289,7 +15324,7 @@ def cmd_mcp(a):
             # means its CLI is on this caller's PATH, and GUI apps, LaunchAgents,
             # and remote runners often lack ~/.local/bin.
             if client["configured"] and client.get("current") is not False:
-                state = C.green(mcp_connected_text(client))
+                state = (C.yellow if client.get("disabled") else C.green)(mcp_connected_text(client))
             elif client["configured"]:
                 if client.get("scope") == "project":
                     fix = f"update the remctl entry in {client.get('configPath')}"
@@ -15303,6 +15338,8 @@ def cmd_mcp(a):
             else:
                 state = C.yellow("not connected")
             print(f"  {mcp_client_label(client)}: {state}")
+            if client.get("disabled"):
+                print(C.dim(f"      {remctl_mcp.ANTIGRAVITY_OFF_NOTE}"))
         print(f"  Your other devices (Tailscale): {tailscale_state_text(overview['tailscale'])}")
         print(C.dim("Connect with `remctl mcp install` (Claude Code also takes `--scope project` or `--scope local`); "
                     "get a generic snippet with `remctl mcp config`."))
@@ -15393,7 +15430,7 @@ def cmd_mcp(a):
             print(f"  {snippets['claude-code']}")
             print(C.bold("Codex"))
             print(f"  {snippets['codex']}")
-            print(C.bold("JSON (Claude Desktop and most other clients)"))
+            print(C.bold("JSON (Claude Desktop, Antigravity, and most other clients)"))
             print(snippets["json"])
             print(C.bold("TOML (Codex config.toml)"))
             print(snippets["toml"], end="")
@@ -15532,7 +15569,7 @@ def build_parser():
             f"  2. {CLI_NAME} onboard             # request host access; opens the FDA guide if needed\n"
             "  3. After any Full Disk Access change, restart the signed host\n"
             f"  4. {CLI_NAME} doctor --for-agent  # verify access.effective and protocol v2 after restart\n"
-            f"  5. {CLI_NAME} mcp install         # connect Claude Code, Codex, Claude Desktop/Cowork (onboard offers this)\n"
+            f"  5. {CLI_NAME} mcp install         # connect Claude Code, Codex, Claude Desktop/Cowork, Antigravity (onboard offers this)\n"
             "Upgrade or reinstall:\n"
             "  1. ./install.sh\n"
             f"  2. {CLI_NAME} doctor --for-agent\n"
@@ -16487,7 +16524,8 @@ def build_parser():
             "Automation and returns the result, but it does not open the FDA helper. Do not add\n"
             "Hermes, Python, Codex, or Terminal.\n"
             "After the permission checks, onboard offers to connect detected AI apps (Claude\n"
-            "Code, Codex, Claude Desktop and Cowork) to the RemCTL MCP server; --no-mcp skips it."
+            "Code, Codex, Claude Desktop and Cowork, Antigravity) to the RemCTL MCP server;\n"
+            "--no-mcp skips it."
         ),
         formatter_class=HelpFormatter,
     )
@@ -16597,8 +16635,9 @@ def build_parser():
         help="Run or connect the RemCTL MCP server",
         description=(
             "Run RemCTL as a local MCP (Model Context Protocol) server over stdio, or connect it to\n"
-            "Claude Code, Codex, Claude Desktop and Cowork, and other MCP clients. The server speaks\n"
-            "MCP 2026-07-28 and stays compatible with initialize-based clients back to 2024-11-05."
+            "Claude Code, Codex, Claude Desktop and Cowork, Antigravity, and other MCP clients. The\n"
+            "server speaks MCP 2026-07-28 and stays compatible with initialize-based clients back\n"
+            "to 2024-11-05."
         ),
         epilog=(
             "Examples:\n"
@@ -16606,6 +16645,7 @@ def build_parser():
             "  remctl mcp install              # connect every detected AI app\n"
             "  remctl mcp install claude-code codex\n"
             "  remctl mcp install claude-desktop   # also reaches Cowork; restart Claude\n"
+            "  remctl mcp install antigravity  # the Antigravity app and its agy command\n"
             "  remctl mcp bundle --open        # one-click .mcpb extension for Claude Desktop\n"
             "  remctl mcp install tailscale    # serve to your other devices over Tailscale\n"
             "  remctl mcp uninstall codex      # disconnect an app\n"
@@ -16796,5 +16836,12 @@ def main():
         p.print_help()
 
 
+def quiet_interrupt(kind, error, trace):
+    """Ctrl-C, say while waiting for a macOS permission, isn't a crash: end without a traceback."""
+    if not issubclass(kind, KeyboardInterrupt):
+        sys.__excepthook__(kind, error, trace)
+
+
 if __name__ == "__main__":
+    sys.excepthook = quiet_interrupt
     main()

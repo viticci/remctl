@@ -904,11 +904,13 @@ class InstallerLifecycleTests(unittest.TestCase):
             (self.bin / "completions" / f"_{alias}").write_bytes(completion)
 
     def run_in_terminal(self, *arguments: str, answer: str, prompt: bytes) -> tuple[int, str]:
-        """Run the installer on a pseudo-terminal and answer its first prompt."""
-        import pty, select
+        """Run the installer on a pseudo-terminal and answer its first prompt. "\x03" presses Ctrl-C."""
+        import fcntl, pty, select, termios
         master, slave = pty.openpty()
+        # Ctrl-C reaches only the processes this terminal controls.
         process = subprocess.Popen([str(INSTALL), *arguments], cwd=ROOT, env=self.environment,
-                                   stdin=slave, stdout=slave, stderr=slave, close_fds=True)
+                                   stdin=slave, stdout=slave, stderr=slave, close_fds=True, start_new_session=True,
+                                   preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         os.close(slave)
         output, answered = b"", False
         while True:
@@ -924,7 +926,7 @@ class InstallerLifecycleTests(unittest.TestCase):
                 break
             output += chunk
             if not answered and prompt in output:
-                os.write(master, answer.encode() + b"\n")
+                os.write(master, answer.encode() + (b"" if answer == "\x03" else b"\n"))
                 answered = True
         os.close(master)
         return process.wait(timeout=120), output.decode(errors="replace")
@@ -973,6 +975,15 @@ class InstallerLifecycleTests(unittest.TestCase):
         found = subprocess.run([shell, "-l", "-c", "command -v remctl mail"], env={"HOME": str(home)},
                                capture_output=True, text=True)
         self.assertEqual(found.stdout.split(), [str(self.bin / "remctl"), "/usr/bin/mail"])
+
+    def test_ctrl_c_at_the_path_question_means_no_and_setup_goes_on(self) -> None:
+        # 2.10.5 stopped there without saying how to use RemCTL.
+        home = self.new_mac_home()
+        code, output = self.run_in_terminal("--bootstrap", "--shell-completions", "none", answer="\x03",
+                                            prompt=b"Add remctl to Terminal's PATH? [Y/n]")
+        self.assertEqual((code, list(home.glob(".*profile"))), (0, []), output)
+        self.assertIn(f"Try it: {self.bin}/remctl today", output)
+        self.assertIn(f'export PATH="$PATH:{self.bin}"', output.splitlines()[-1])
 
     def test_uninstall_keeps_the_path_line_while_another_tool_uses_the_folder(self) -> None:
         home = self.new_mac_home()

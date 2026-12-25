@@ -10,7 +10,7 @@ AI app  ->  remctl mcp serve  ->  remctl <command> --json  ->  Capability Host  
 
 Two transports:
 
-- **stdio.** The app launches `remctl mcp serve` as a child process. This is what Claude Code, Codex, Claude Desktop, and the [Codex plugin](desktop-plugin.md) use on this Mac.
+- **stdio.** The app launches `remctl mcp serve` as a child process. This is what Claude Code, Codex, Claude Desktop, Antigravity, and the [Codex plugin](desktop-plugin.md) use on this Mac.
 - **Streamable HTTP over Tailscale.** A small HTTPS endpoint, reachable only from devices on your Tailscale network, for Claude Code, Codex, and other clients on your other devices.
 
 ## Connect an app on this Mac
@@ -22,6 +22,7 @@ remctl mcp install                          # every app found on this Mac
 remctl mcp install claude-code
 remctl mcp install codex
 remctl mcp install claude-desktop
+remctl mcp install antigravity
 remctl mcp status
 remctl mcp uninstall codex
 ```
@@ -31,12 +32,44 @@ remctl mcp uninstall codex
 | Claude Code | Runs `claude mcp add --scope user --transport stdio remctl -- <python> <remctl> mcp`. An older entry is replaced. With the [Claude Code plugin](../README.md#use-it-in-claude-code) enabled, it adds nothing and removes an older user-scope entry instead. | New sessions see the server. In an open session, type `/mcp` to reconnect. Tools appear as `mcp__remctl__<tool>`, or `mcp__plugin_remctl_remctl__<tool>` through the plugin. |
 | Codex | Runs `codex mcp add remctl -- <python> <remctl> mcp`. With the [Codex plugin](desktop-plugin.md) enabled, it adds nothing and removes an older entry instead, because that entry hides the plugin's sidebar. | Codex clients that read the same configuration share that entry. Restart Codex after a removal. |
 | Claude Desktop and Cowork | Adds `mcpServers.remctl` to `~/Library/Application Support/Claude/claude_desktop_config.json`. Every other key stays as it was, the file keeps its permissions, and a timestamped backup is saved next to it. | Quit and reopen Claude Desktop. The server appears in Claude chats and in Cowork on this Mac. |
+| Antigravity | Adds `mcpServers.remctl` to `~/.gemini/config/mcp_config.json`, the same way. See [Antigravity](#antigravity). | Restart Antigravity, or start a new `agy` session. |
+| Gemini app for Mac | Nothing automatic. If your account offers local servers, you add RemCTL [in the app](#gemini-app-for-mac). | Choose RemCTL with `@` in a new chat. |
 | Hermes Agent | Nothing automatic. `remctl mcp config --format hermes` prints the `mcp_servers` entry for `~/.hermes/config.yaml`. | Paste it, then start a new Hermes session. See [hermes.md](hermes.md). |
 | Other clients | `remctl mcp config` prints JSON, TOML, YAML, and shell snippets. | Paste into the client's MCP settings. |
 
 To connect Claude Code to one project only, run `remctl mcp install claude-code --scope project` (writes the project's shared `.mcp.json`) or `--scope local` (just you) in the project's folder. Codex has no project command; paste the output of `remctl mcp config --format project-toml` into the project's `.codex/config.toml`. A project's files are shared, so both leave out your home folder and RemCTL's Python: `"command": "/bin/sh", "args": ["-c", "PATH=\"$HOME/bin:$HOME/.local/bin:$PATH\" exec remctl mcp serve"]`. That works for anyone who installed RemCTL in either commands folder the installer offers, `~/bin` or `~/.local/bin`; a folder of your own is added to the list. Those folders come before the rest of `PATH`, as in the RemCTL plugin, so an unrelated `remctl` command, such as Homebrew's Kerberos client, can't start instead. Doctor reads a `sh -c` command the way the shell runs it, and also accepts `${HOME}/bin/remctl` in a `.mcp.json`, which Claude Code expands itself (Codex doesn't). `remctl mcp status` and `doctor` count these connections: they read the `.mcp.json` of each project Claude Code lists in `~/.claude.json` and the `.codex/config.toml` of each project in Codex's `config.toml`, and show the project, as in `Claude Code (project: /path/to/project)`.
 
 The user-wide and local launch command uses an absolute Python path so GUI apps with a minimal `PATH` can start the server. For a normal install, that's RemCTL's protected Python, `/Library/RemCTL/Python/<content-id>/bin/python3.13`. `remctl mcp config --format command` shows the exact command. (Maintainer installs that use a Homebrew Python get the formula's stable `opt` path, not the versioned `Cellar` folder that `brew upgrade` deletes.)
+
+### Antigravity
+
+The Antigravity app, its IDE, and its `agy` command read the same file, `~/.gemini/config/mcp_config.json`, so one entry covers them all. The app and the IDE load the tools the next time they start. `agy` loads them in a new session; in an open one, type `/mcp`. `agy mcp list` shows whether `remctl` is enabled.
+
+Antigravity saves its own settings for a server in the same entry: `disabled`, `enabledTools`, `disabledTools`, `tools`, and `timeoutSeconds`. Running `remctl mcp install antigravity` again keeps those and replaces the rest. If you turned RemCTL off in Antigravity, it stays off, and `install`, `status`, `doctor`, and onboarding say so. To turn it on, use Antigravity's MCP settings or run `agy mcp enable remctl`. With `--json`, `remctl mcp status` marks that app with `"disabled": true`.
+
+### Gemini app for Mac
+
+`remctl mcp install` doesn't connect the Gemini app. The app does read Antigravity's `~/.gemini/config/mcp_config.json`, but its sandbox stops the `remctl` entry there from starting. Add RemCTL in the app instead, where you can turn on **Allow full file access**.
+
+Gemini doesn't offer local servers in every account. If the form asks only for a **Server URL**, yours doesn't have them yet, and you can't connect RemCTL there.
+
+1. In Gemini, open **Settings → Personal Intelligence** and click **Manage** next to **Connected Apps**, or open **Customize → Connectors** in the sidebar. Then click **+ Custom** and choose **Local MCP**.
+2. For **Name**, type `RemCTL`, and add a short **Description**.
+3. For **Command**, paste what this prints in Terminal:
+
+   ```bash
+   echo "$HOME/bin/remctl mcp serve"
+   ```
+
+   If you installed RemCTL's commands somewhere else, use that folder instead of `$HOME/bin`.
+4. Turn on **Allow full file access**. Without it, Gemini's sandbox stops `remctl` from starting and the form says **Couldn't start server**. This lifts Gemini's own file limits for RemCTL's server. It isn't a macOS permission: the Capability Host still holds the access to Reminders, and Gemini reaches your reminders through RemCTL's tools.
+5. Click **Next**, read what Gemini asks you to approve, and connect.
+
+To use it, start a new chat, type `@`, and choose **RemCTL**. If you don't choose it, Gemini may answer that it can't reach your reminders without ever calling RemCTL.
+
+If Antigravity is connected too, Gemini also finds that `remctl` entry and fails to start it. That doesn't affect the one you added. Leave the entry in place, because Antigravity uses it.
+
+To disconnect, remove RemCTL on the same page. `remctl mcp uninstall` and `remctl mcp status` don't cover the connection you added in Gemini.
 
 ### One-click Claude Desktop extension
 
@@ -291,6 +324,7 @@ Set `REMCTL_MCP_DEBUG=1` in the client's environment for a per-request trace on 
 
 - **`claude mcp list` says Failed to connect.** Run `remctl mcp config --format command` and execute that command in a terminal. It should wait silently; press Control-D to exit. A traceback means the CLI itself is broken: run `remctl doctor`.
 - **Tools work in Claude Code but Claude Desktop shows nothing.** Quit and reopen Claude Desktop after `remctl mcp install claude-desktop`, or install the `.mcpb` bundle.
+- **Antigravity shows no RemCTL tools.** Run `remctl mcp status`. If it says `connected, but turned off`, run `agy mcp enable remctl`, then start a new session.
 - **`doctor` says the connection points at a different path.** RemCTL moved, for example to a new `PREFIX`. Run `remctl mcp install` again.
 - **`doctor` says a connection starts a missing or versioned Python.** The app was registered with a Python path that no longer exists, or with a versioned Homebrew path that `brew upgrade` will remove. Run `remctl mcp install` again. For the tailnet service, run `remctl mcp install tailscale`.
 - **`doctor` names a file to update.** The stale connection lives in one project, and a plain `remctl mcp install` would add a user-wide one instead of fixing it. Update the `remctl` entry in that file; `remctl mcp config --format project-json` (or `project-toml` for Codex) prints one that works for everyone who opens the project.

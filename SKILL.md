@@ -68,6 +68,7 @@ Connect AI apps:
 remctl mcp install claude-code      # claude mcp add
 remctl mcp install codex            # codex mcp add
 remctl mcp install claude-desktop   # Claude Desktop and Cowork; the user must restart Claude
+remctl mcp install antigravity      # the Antigravity app and its agy command
 remctl mcp install tailscale        # HTTPS endpoint for the user's other tailnet devices
 remctl mcp status
 remctl mcp config --format tailscale         # commands for another device; the token stays in its Keychain
@@ -79,7 +80,7 @@ The Codex plugin provides its own RemCTL connection, and `remctl mcp install` le
 
 The Claude Code plugin (`remctl@remctl`) also provides its own connection, so its tools are named `mcp__plugin_remctl_remctl__<tool>`. `remctl mcp install` leaves Claude Code to it too. `remctl doctor` reports an older connection as a duplicate, and `remctl mcp uninstall claude-code` removes it. See [README.md](README.md#use-it-in-claude-code).
 
-Upgrades keep the install's signing route: `git pull && ./install.sh --from-source` for a build from source (including 2.0 prereleases signed with an Apple Development certificate), or the new release's 'Install RemCTL' (or `./install.sh`) for the download. The installer refuses a signing change without `--migrate-signing`; do not add that flag unless the user asks to switch, because it means granting Full Disk Access again. From 1.7.1, the installer asks in Terminal before replacing the old files; without a terminal it needs `--adopt-existing-install` once. Then run `doctor`. Run `onboard` again only when `doctor` reports a permission problem. Do not copy or re-sign the host app by hand, and do not reset macOS privacy records as a routine fix. Never grant Full Disk Access, Reminders, or Automation to Terminal, Python, Hermes, Codex, or Claude; only the host needs them.
+Upgrades keep the install's signing route: `git pull && ./install.sh --from-source` for a build from source (including 2.0 prereleases signed with an Apple Development certificate), or the new release's 'Install RemCTL' (or `./install.sh`) for the download. The installer refuses a signing change without `--migrate-signing`; do not add that flag unless the user asks to switch, because it means granting Full Disk Access again. From 1.7.1, the installer asks in Terminal before replacing the old files; without a terminal it needs `--adopt-existing-install` once. Then run `doctor`. Run `onboard` again only when `doctor` reports a permission problem. Do not copy or re-sign the host app by hand, and do not reset macOS privacy records as a routine fix. Never grant Full Disk Access, Reminders, or Automation to Terminal, Python, Hermes, Codex, Claude, Antigravity, or Gemini; only the host needs them.
 
 ## Rules that always apply
 

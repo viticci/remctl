@@ -5,7 +5,7 @@ RemCTL separates the part that talks to you (the client) from the part that hold
 ## Components
 
 ```text
-AI app (Claude Code, Claude Desktop, Cowork, Codex, other MCP clients)
+AI app (Claude Code, Claude Desktop, Cowork, Codex, Antigravity, other MCP clients)
   └─ remctl mcp                      MCP server: stdio, or HTTP behind Tailscale
        └─ remctl <command> --json    one subprocess per tool call
 

@@ -6252,6 +6252,21 @@ class CliTests(unittest.TestCase):
             self.assertIn("Skipped Codex. Later: remctl mcp install codex", text)
             self.assertTrue(text.endswith(" Try it: remctl today\n"), text)
 
+    def test_ctrl_c_while_waiting_for_a_permission_ends_setup_with_a_command_to_try(self):
+        self.remctl.C.enabled = False
+        with (
+            mock.patch.dict(os.environ, {"PATH": "/usr/bin:/bin"}),
+            mock.patch.object(self.remctl, "run_onboarding", side_effect=KeyboardInterrupt),
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+            self.assertRaises(SystemExit) as stopped,
+        ):
+            command = self.remctl.public_command_dir() / "remctl"
+            self.remctl.cmd_onboard(SimpleNamespace(json=False))
+        self.assertEqual(stopped.exception.code, 130)
+        self.assertIn("Setup stopped. RemCTL is installed.", stdout.getvalue())
+        self.assertIn(f"Finish setup any time with: {command} onboard", stdout.getvalue())
+        self.assertIn(f"Try it: {command} today", stdout.getvalue())
+
     def test_cmd_onboard_json_runs_onboarding_but_suppresses_fda_ui(self):
         result = {
             "ok": True,

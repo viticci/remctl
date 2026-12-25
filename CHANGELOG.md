@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.11.0 — 2026-12-25
+
+### AI apps
+
+- RemCTL connects Antigravity. Setup and `remctl mcp install` find it, and one entry covers the Antigravity app, its IDE, and the `agy` command. Installing again keeps what you set for RemCTL in Antigravity, such as tools you turned off. If RemCTL itself is turned off there, `remctl mcp status`, `remctl doctor`, and setup say so. Thanks to @cclements, who built this for MailCTL ([mailctl#1](https://github.com/viticci/mailctl/pull/1)).
+- The MCP guide has [steps for the Gemini app for Mac](docs/mcp.md#gemini-app-for-mac), for accounts where Gemini offers local servers.
+
+### Fixes
+
+- Pressing Ctrl-C at 'Add remctl to Terminal's PATH?' counts as a no, and setup goes on. The installer used to stop there without saying how to use RemCTL, and it skipped guided setup.
+- Pressing Ctrl-C while setup waits for a macOS permission no longer shows a Python error. Setup says that RemCTL is installed, how to finish later, and which command to try.
+
 ## 2.10.5 — 2026-12-23
 
 ### Installer

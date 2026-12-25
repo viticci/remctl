@@ -790,7 +790,8 @@ def isolate_client_configs(test):
     missing = Path(tempfile.mkdtemp()) / "missing"
     test.addCleanup(shutil.rmtree, missing.parent, True)
     for name, filename in (("CLAUDE_CODE_CONFIG", "claude.json"), ("CLAUDE_CODE_SETTINGS", "settings.json"),
-                           ("CODEX_CONFIG", "config.toml"), ("CLAUDE_DESKTOP_CONFIG", "desktop.json")):
+                           ("CODEX_CONFIG", "config.toml"), ("CLAUDE_DESKTOP_CONFIG", "desktop.json"),
+                           ("ANTIGRAVITY_CONFIG", "antigravity.json")):
         patcher = mock.patch.object(remctl_mcp, name, missing / filename)
         patcher.start()
         test.addCleanup(patcher.stop)
@@ -873,7 +874,7 @@ class RegistrationTests(unittest.TestCase):
             self.assertFalse(status["claude-desktop"]["current"])
             self.assertEqual(status["claude-desktop"]["staleReason"], "interpreter_missing")
             moved = {entry["client"]: entry for entry in remctl_mcp.registration_status(Path("/Users/y/bin/remctl"), claude_config=claude, codex_config=codex, desktop_config=desktop)}
-            self.assertEqual({entry["staleReason"] for entry in moved.values()}, {"different_cli"})
+            self.assertEqual({entry["staleReason"] for entry in moved.values() if entry["configured"]}, {"different_cli"})
             # Apps connected before `mcp serve` became the written form run plain `remctl mcp`, which still serves.
             self.assertEqual(args[-2:], ["mcp", "serve"])
             claude.write_text(json.dumps({"mcpServers": {"remctl": {"command": str(root / "bin" / "python3"), "args": [str(cli), "mcp"]}}}), encoding="utf-8")
@@ -1132,6 +1133,71 @@ class RegistrationTests(unittest.TestCase):
             self.assertIsNone(missing["backup"])
             config.write_text("{not json", encoding="utf-8")
             self.assertFalse(remctl_mcp.install_claude_desktop(Path("/Users/x/bin/remctl"), config_path=config)["ok"])
+
+    def test_antigravity_is_detected_by_its_command_or_folder_but_not_by_gemini_cli(self):
+        def detected(agy=None):
+            with mock.patch.object(remctl_mcp.Path, "home", return_value=home), \
+                 mock.patch.object(remctl_mcp, "find_client_cli", side_effect=lambda name: agy if name == "agy" else None):
+                return next(client for client in remctl_mcp.detect_clients() if client["id"] == "antigravity")["installed"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.assertFalse(detected())
+            # Gemini CLI keeps its settings in ~/.gemini too.
+            (home / ".gemini").mkdir()
+            (home / ".gemini/settings.json").write_text("{}", encoding="utf-8")
+            self.assertFalse(detected())
+            self.assertTrue(detected(agy="/usr/local/bin/agy"))
+            for folder in ("antigravity", "antigravity-cli"):
+                (home / ".gemini" / folder).mkdir()
+                self.assertTrue(detected())
+                (home / ".gemini" / folder).rmdir()
+
+    def test_antigravity_install_keeps_only_what_was_set_in_antigravity(self):
+        """Antigravity saves its switches in the server's entry. Losing them would turn tools back on."""
+        cli = Path("/Users/x/bin/remctl")
+        command, args = remctl_mcp.server_command(cli)
+        switches = {"disabled": True, "enabledTools": ["today"], "disabledTools": ["delete_reminder"],
+                    "tools": {"today": {"eager": True}}, "timeoutSeconds": 600}
+
+        def status():
+            missing = Path(tmp) / "none"
+            return next(entry for entry in remctl_mcp.registration_status(
+                cli, claude_config=missing, codex_config=missing, desktop_config=missing, claude_settings=missing,
+                antigravity_config=config) if entry["client"] == "antigravity")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "config" / "mcp_config.json"
+            self.assertFalse(status()["configured"])
+            # Antigravity can leave the file with nothing in it.
+            config.parent.mkdir()
+            config.write_text("\n", encoding="utf-8")
+            fresh = remctl_mcp.install_antigravity(cli, config_path=config)
+            self.assertTrue(fresh["ok"], fresh)
+            self.assertNotIn("disabled", fresh)
+            self.assertEqual(json.loads(config.read_text(encoding="utf-8")), {"mcpServers": {"remctl": {"command": command, "args": args}}})
+            self.assertTrue(status()["current"])
+            self.assertNotIn("disabled", status())
+
+            # An entry for a remote server leaves nothing behind but the switches.
+            other = {"serverUrl": "https://example.com/mcp"}
+            remote = {"serverUrl": "https://mac.example.ts.net/remctl", "headers": {"Authorization": "Bearer x"}, **switches}
+            config.write_text(json.dumps({"theme": "dark", "mcpServers": {"other": other, "remctl": remote}}), encoding="utf-8")
+            self.assertFalse(status()["current"])
+            result = remctl_mcp.install_antigravity(cli, config_path=config)
+            self.assertEqual(json.loads(config.read_text(encoding="utf-8")),
+                             {"theme": "dark", "mcpServers": {"other": other, "remctl": {"command": command, "args": args, **switches}}})
+            self.assertTrue(Path(result["backup"]).exists())
+            self.assertTrue(result["disabled"])
+            self.assertIn("agy mcp enable remctl", result["note"])
+            self.assertTrue(status()["current"])
+            self.assertTrue(status()["disabled"])
+
+            self.assertTrue(remctl_mcp.remove_antigravity(config_path=config)["ok"])
+            self.assertEqual(json.loads(config.read_text(encoding="utf-8")), {"theme": "dark", "mcpServers": {"other": other}})
+            config.write_text("{not json", encoding="utf-8")
+            self.assertFalse(remctl_mcp.install_antigravity(cli, config_path=config)["ok"])
+            self.assertEqual(config.read_text(encoding="utf-8"), "{not json")
 
     def test_registration_status_reads_claude_code_and_codex_configs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1465,6 +1531,7 @@ class CliIntegrationTests(unittest.TestCase):
             with mock.patch.object(remctl_mcp, "CLAUDE_CODE_CONFIG", missing / "claude.json"), \
                  mock.patch.object(remctl_mcp, "CODEX_CONFIG", missing / "config.toml"), \
                  mock.patch.object(remctl_mcp, "CLAUDE_DESKTOP_CONFIG", missing / "desktop.json"), \
+                 mock.patch.object(remctl_mcp, "ANTIGRAVITY_CONFIG", missing / "antigravity.json"), \
                  mock.patch.object(remctl_mcp.shutil, "which", return_value=None), \
                  mock.patch.object(remctl_mcp, "CLIENT_CLI_DIRS", ()):
                 out = io.StringIO()
@@ -1527,6 +1594,7 @@ class CliIntegrationTests(unittest.TestCase):
             with mock.patch.object(remctl_mcp, "CLAUDE_CODE_CONFIG", missing / "claude.json"), \
                  mock.patch.object(remctl_mcp, "CODEX_CONFIG", missing / "config.toml"), \
                  mock.patch.object(remctl_mcp, "CLAUDE_DESKTOP_CONFIG", missing / "desktop.json"), \
+                 mock.patch.object(remctl_mcp, "ANTIGRAVITY_CONFIG", missing / "antigravity.json"), \
                  mock.patch.object(remctl_mcp.shutil, "which", side_effect=lambda name: "/opt/codex" if name == "codex" else None):
                 overview = self.remctl.mcp_overview()
             codex = next(client for client in overview["clients"] if client["id"] == "codex")
@@ -1984,6 +2052,20 @@ class OnboardingFlowTests(unittest.TestCase):
             remctl.C.enabled = False
             remctl.cmd_onboard(args)
         return out.getvalue(), installs
+
+    def test_an_app_with_remctl_turned_off_is_reported_and_not_asked_about(self):
+        clients = [{"id": "antigravity", "name": "Antigravity", "installed": True, "configured": True, "current": True, "disabled": True}]
+        output, installs = self._run(answers=[], tailscale={"installed": False}, clients=clients)
+        self.assertIn("! Antigravity: connected, but turned off", output)
+        self.assertIn("agy mcp enable remctl", output)
+        self.assertEqual(installs, [])
+        out = io.StringIO()
+        overview = {"server": {"command": ["python", "remctl", "mcp"]}, "clients": clients, "tailscale": {"installed": False}}
+        with mock.patch.object(self.remctl, "mcp_overview", return_value=overview), \
+             mock.patch.object(self.remctl.C, "enabled", False), mock.patch.object(sys, "stdout", out):
+            self.remctl.cmd_mcp(SimpleNamespace(mcp_action="status", json=False))
+        self.assertIn("Antigravity: connected, but turned off", out.getvalue())
+        self.assertIn("agy mcp enable remctl", out.getvalue())
 
     def test_interactive_flow_asks_per_app_and_offers_tailscale(self):
         clients = [
