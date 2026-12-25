@@ -29,8 +29,11 @@ server.bind(path)
 os.chmod(path, 0o600)
 server.listen(4)
 print(os.getpid(), flush=True)
+# Keep every connection open, as the broker does: macOS can't name the process
+# behind a closed one, so hanging up would race with the code under test.
+connections = []
 while True:
-    server.accept()[0].close()
+    connections.append(server.accept()[0])
 """
 
 

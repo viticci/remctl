@@ -14390,7 +14390,11 @@ def gather_doctor_checks(capability_host=None):
                 if len(scoped) + len(local) < len(stale):
                     steps.append(fix)
                 fix = " ".join(steps)
-            add("mcp_clients", "warn", mcp_stale_clients_text(stale), fix)
+            detail = mcp_stale_clients_text(stale)
+            turned_off = [client["name"] for client in mcp_clients if client["configured"] and client.get("disabled")]
+            if turned_off:
+                detail += "; turned off in the app: " + ", ".join(turned_off)
+            add("mcp_clients", "warn", detail, fix)
         elif connected:
             add("mcp_clients", "ok", "MCP server connected to " + ", ".join(connected), None)
         elif installed:

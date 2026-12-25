@@ -6057,6 +6057,16 @@ class CliTests(unittest.TestCase):
         )
         self.assertIn("remctl mcp install tailscale", by_name["mcp_tailscale"]["fix"])
 
+        # An app that has RemCTL turned off is named even when another app needs a repair.
+        off = {"name": "Antigravity", "installed": True, "configured": True, "current": True, "disabled": True}
+        self.assertEqual(doctor([off], {})["mcp_clients"]["detail"],
+                         "MCP server connected to Antigravity (turned off in the app)")
+        self.assertEqual(
+            doctor([stale, off], {})["mcp_clients"]["detail"],
+            "MCP connection starts a versioned Homebrew Python that `brew upgrade` deletes: Codex; "
+            "turned off in the app: Antigravity",
+        )
+
     def test_gather_doctor_checks_still_fails_when_a_permission_is_refused(self):
         status = self._warming_host_status(reminders="denied", automation="denied")
         with mock.patch.object(self.remctl, "capability_host_requested_mode", return_value="auto"):
