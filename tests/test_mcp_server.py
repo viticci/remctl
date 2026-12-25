@@ -1502,6 +1502,21 @@ class CliIntegrationTests(unittest.TestCase):
                  mock.patch.object(remctl_mcp, "CLIENT_CLI_DIRS", (local_bin,)):
                 self.assertEqual(remctl_mcp.find_client_cli("claude"), "/on/path/claude")
 
+    def test_a_command_folder_only_root_can_open_is_skipped(self):
+        # Some Macs have a /usr/local/bin that only root can open, and on
+        # Python 3.13, which RemCTL ships, Path.is_file() raises there.
+        with tempfile.TemporaryDirectory() as tmp:
+            closed, local_bin = Path(tmp) / "closed", Path(tmp) / "bin"
+            closed.mkdir()
+            local_bin.mkdir()
+            (local_bin / "agy").write_text("#!/bin/sh\n")
+            (local_bin / "agy").chmod(0o755)
+            closed.chmod(0)
+            with mock.patch.object(remctl_mcp.shutil, "which", return_value=None), \
+                 mock.patch.object(remctl_mcp, "CLIENT_CLI_DIRS", (closed, local_bin)):
+                self.assertEqual(remctl_mcp.find_client_cli("agy"), str(local_bin / "agy"))
+                self.assertIsNone(remctl_mcp.find_client_cli("claude"))
+
     def test_detect_codex_desktop_without_command_and_offer_plugin_setup(self):
         with mock.patch.object(remctl_mcp.shutil, "which", return_value=None), \
              mock.patch.object(remctl_mcp, "CLIENT_CLI_DIRS", ()), \

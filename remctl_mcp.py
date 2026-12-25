@@ -2425,7 +2425,8 @@ def find_client_cli(name: str) -> str | None:
         return found
     for directory in CLIENT_CLI_DIRS:
         candidate = directory / name
-        if candidate.is_file() and os.access(candidate, os.X_OK):
+        # Not Path.is_file(): on Python 3.13 it raises for a folder this user can't open.
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return str(candidate)
     return None
 

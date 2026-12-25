@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.11.1 — 2026-12-25
+
+### Fixes
+
+- `remctl mcp status`, `remctl mcp install`, and setup no longer stop with a Python error on a Mac where only root can open `/usr/local/bin`. RemCTL 2.11.0 looks for Antigravity's `agy` command there, so it failed on those Macs unless `agy` was installed somewhere else. `remctl doctor` showed a warning for the same reason.
+
 ## 2.11.0 — 2026-12-25
 
 ### AI apps
