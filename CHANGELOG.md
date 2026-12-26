@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.12.1 — 2026-12-26
 
 ### Fixes
 

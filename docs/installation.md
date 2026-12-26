@@ -165,7 +165,7 @@ After an upgrade:
 A scheduled job can update RemCTL from a checkout with nobody at the keyboard:
 
 ```bash
-./install.sh --non-interactive --release 2.12.0
+./install.sh --non-interactive --release 2.12.1
 ```
 
 - `--non-interactive` never prompts and never runs `sudo`. The only step that can need a password is installing a protected Python that the Mac doesn't have yet. Releases often share one, so most updates need none. When an update does need one, the installer stops before changing anything and exits with status 77. Run the installer once in Terminal to enter the password. It also stops, instead of asking, when an older install's files need confirming, and it skips `--bootstrap`'s onboarding.
