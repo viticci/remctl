@@ -135,6 +135,12 @@ class CommandsFolderTests(unittest.TestCase):
         (self.old / "remctl").unlink()
         self.install()
         self.assert_new_layout(old=())
+        # Raycast is installed but hasn't been opened yet.
+        self.run_script(UNINSTALL)
+        shutil.rmtree(self.support / "com.raycast.macos")
+        (self.home / "Applications" / "Raycast.app").mkdir(parents=True)
+        self.install()
+        self.assert_new_layout(old=("remctl",))
 
     # Upgrades from the old default
 
@@ -226,6 +232,20 @@ class CommandsFolderTests(unittest.TestCase):
             self.assertIn(f"{self.new}/remctl isn't part of RemCTL", self.install(fails=True))
             self.assertEqual(self.tree(), before)
             (self.new / "remctl").unlink()
+        # The same beside the record of a RemCTL that is long gone, whether or not it lists a remctl.
+        (self.new / "remctl").write_text("old copy")
+        self.write_record(self.new)
+        for note in (None, "{}"):
+            (self.new / "remctl").write_text("#!/bin/sh\necho kerberos\n")
+            if note:
+                (self.new / ".remctl-install-manifest.json").write_text(note)
+            before = self.tree()
+            output = self.install(fails=True)
+            self.assertIn(f"{self.new}/remctl isn't part of RemCTL", output)
+            self.assertNotIn("Trash", output)
+            self.assertEqual(self.tree(), before)
+        (self.new / "remctl").unlink()
+        (self.new / ".remctl-install-manifest.json").unlink()
         # The same for a new install, which has nothing in ~/bin.
         self.run_script(UNINSTALL)
         (self.new / "remctl").write_text("#!/bin/sh\necho kerberos\n")
@@ -302,8 +322,17 @@ class CommandsFolderTests(unittest.TestCase):
         self.assertIn("They still work", self.install())
         self.assertEqual(self.links(self.old)["remctl"], str(self.client / "remctl"))
         self.assertEqual(sorted(self.links(self.new)), sorted(COMMANDS))
+        # Uninstall takes those links too, once ~/bin can be written, and says so until then.
+        self.assertIn(f"You can't write to {self.old}", self.run_script(UNINSTALL))
+        self.assertEqual((len(self.links(self.old)), self.links(self.new)), (3, {}))
+        self.old.chmod(0o700)
+        shutil.rmtree(self.old)
+        self.make_old_default()
+        self.old.chmod(0o500)
+        self.install()
         self.old.chmod(0o700)
         self.run_script(UNINSTALL)
+        self.assertEqual((self.links(self.old), self.links(self.new)), ({}, {}))
         # A new install has nowhere else to go, so it says so and changes nothing.
         shutil.rmtree(self.old)
         self.new.chmod(0o500)

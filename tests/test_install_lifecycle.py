@@ -701,6 +701,27 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assert_installed_contract()
         self.assertNotEqual(changed.read_text(), "# edited by hand\n")
 
+    def test_a_failed_upgrade_puts_changed_files_back_and_a_finished_one_moves_them_to_the_trash(self) -> None:
+        # The yes used to empty the old folder right away, so a later failure left the old command broken.
+        self.make_legacy_2x_install()
+        changed = self.bin / "remctl_runtime.py"
+        changed.write_text(changed.read_text() + "# edited by hand\n")
+        before = self.snapshot()
+        self.environment["REMCTL_TEST_PUBLISH_FAIL_AT"] = "-1"
+        status, output = self.run_in_terminal("--shell-completions", "none", answer="y", prompt=b"Move them to the Trash")
+        self.assertNotEqual(status, 0, output)
+        self.assertEqual(self.snapshot(), before)
+        del self.environment["REMCTL_TEST_PUBLISH_FAIL_AT"]
+        status, output = self.run_in_terminal("--shell-completions", "none", answer="y", prompt=b"Move them to the Trash")
+        self.assertEqual(status, 0, output)
+        self.assertIn("Moved the old files to the Trash.", output)
+        [kept] = (self.prefix / ".Trash").iterdir()
+        self.assertTrue(kept.name.startswith("remctl_runtime.py.remctl-old-"))
+        self.assertTrue(kept.read_text().endswith("# edited by hand\n"))
+        self.assertFalse(changed.exists())
+        self.assert_installed_contract()
+        self.assert_no_backups()
+
     def make_legacy_2x_install(self) -> None:
         """Turn a fresh install into the layout RemCTL 2.0 through 2.7.2 left: every file in bin."""
         self.run_script(INSTALL, "--shell-completions", "none")

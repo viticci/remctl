@@ -537,13 +537,24 @@ done
 if [[ "$CLIENT_OWNED" == "1" ]]; then
     echo -e "${BLUE}→${RESET} Checking $CLIENT_DIR"
     if [[ -n "$RECORDED_BIN_DIR" ]]; then REMOVED_BIN_DIRS+=("$RECORDED_BIN_DIR"); fi
-    # The links in ~/bin that lead to those commands (2.12.0 and later).
+    # The links in ~/bin that lead to those commands (2.12.0 and later), or straight to
+    # the client folder: an upgrade that couldn't write to ~/bin left those as they were.
     if [[ -n "$RECORDED_BIN_DIR" && ! "$HOME/bin" -ef "$RECORDED_BIN_DIR" ]]; then
-        old_links=0
+        old_links=(); short_target=""
+        if [[ -L "$HOME/bin/remctl" && "$(readlink "$HOME/bin/remctl")" == "$CLIENT_DIR/remctl" ]]; then short_target=remctl; fi
         for name in remctl rctl reminders; do
-            if [[ -L "$HOME/bin/$name" && "$(readlink "$HOME/bin/$name")" == "$RECORDED_BIN_DIR/remctl" ]]; then remove_file "$HOME/bin/$name"; old_links=1; fi
+            [[ -L "$HOME/bin/$name" ]] || continue
+            case "$(readlink "$HOME/bin/$name")" in
+                "$RECORDED_BIN_DIR/remctl"|"$CLIENT_DIR/remctl") old_links+=("$HOME/bin/$name") ;;
+                remctl) if [[ -n "$short_target" ]]; then old_links+=("$HOME/bin/$name"); fi ;;
+            esac
         done
-        if [[ "$old_links" == "1" ]]; then REMOVED_BIN_DIRS+=("$HOME/bin"); fi
+        if [[ ${#old_links[@]} -gt 0 && ! -w "$HOME/bin" ]]; then
+            echo -e "  ${YELLOW}You can't write to $HOME/bin, so these links to RemCTL stay. They no longer work, and you can delete them:${RESET} ${old_links[*]}"
+        elif [[ ${#old_links[@]} -gt 0 ]]; then
+            for link in "${old_links[@]}"; do remove_file "$link"; done
+            REMOVED_BIN_DIRS+=("$HOME/bin")
+        fi
     fi
     # The commands' links, only where they still point at this install.
     if [[ -n "$RECORDED_BIN_DIR" && -L "$RECORDED_BIN_DIR/remctl" && "$(readlink "$RECORDED_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]; then

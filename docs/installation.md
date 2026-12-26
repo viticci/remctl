@@ -260,9 +260,9 @@ Before 2.12.0, the commands went in `~/bin`. An upgrade moves them to `~/.local/
 - If `~/.local/bin/remctl` belongs to another tool, the installer stops before it changes anything. If only `rctl` or `reminders` does, that name stays with the other tool.
 - If you can't write to `~/.local/bin`, the commands stay in `~/bin` until you can.
 
-A new install creates nothing in `~/bin`, with one temporary exception: on a Mac with Raycast it adds a link at `~/bin/remctl`, because the extension in the Raycast Store only looks there. A later extension also looks in `~/.local/bin`.
+A new install creates nothing in `~/bin`, with one temporary exception: on a Mac with Raycast it adds a link at `~/bin/remctl`, because the extension in the Raycast Store only looks there. A later extension also looks in `~/.local/bin`. If you install Raycast after RemCTL and the extension can't find it, set **RemCTL Path** to `~/.local/bin/remctl` in the extension's preferences.
 
-To go back to 2.11.4, run its installer. It keeps the commands in `~/.local/bin`, and the links in `~/bin` go on working. To go back to 2.11.4 with the commands in `~/bin`, or to an older version, uninstall first with the newer uninstaller, then install the older version:
+To go back to 2.11.4, run its installer. It keeps the commands in `~/.local/bin`, and the links in `~/bin` go on working. Uninstall first with the newer uninstaller, then install the older version, if you want the commands back in `~/bin`, if another tool owns `rctl` or `reminders`, or to go back further than 2.11.4:
 
 ```bash
 ./uninstall.sh --keep-config

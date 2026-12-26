@@ -270,8 +270,10 @@ if [[ -n "$PREBUILT_APP" ]]; then
     [[ "$(basename "$PREBUILT_APP")" == "$APP_NAME" ]] || fail "Unexpected app name."
     # Verify and run only a private copy. sudo may not see an app on a disk
     # image the user mounted (macOS 27.2), and a copy can't change after its checks.
-    PREBUILT_COPY="$(mktemp -d "${TMPDIR:-/tmp}/remctl-prebuilt.XXXXXX")"
-    trap 'rm -rf -- "$PREBUILT_COPY"' EXIT
+    # Name it before it exists, so a signal at any point still finds and removes it.
+    PREBUILT_COPY="${TMPDIR:-/tmp}/remctl-prebuilt.$$.$RANDOM$RANDOM"
+    mkdir_failed=0; trap '[[ "$mkdir_failed" == "1" ]] || rm -rf -- "$PREBUILT_COPY"' EXIT
+    mkdir -m 700 "$PREBUILT_COPY" || { mkdir_failed=1; fail "Could not create $PREBUILT_COPY."; }
     /usr/bin/ditto "$PREBUILT_APP" "$PREBUILT_COPY/$APP_NAME" || fail "Could not copy $PREBUILT_APP."
     PREBUILT_APP="$PREBUILT_COPY/$APP_NAME"
     /usr/bin/codesign --verify --deep --strict -R '=identifier "net.macstories.remctl.capability-host"' "$PREBUILT_APP" || fail "Invalid app signature."
@@ -1084,11 +1086,16 @@ def legacy_status(names):
 
 if role == "new":
     # The commands are about to move here. Only a `remctl` matters: a link to
-    # RemCTL, or a second copy that an installer before 2.7.3 recorded.
+    # RemCTL, or a second copy that an installer before 2.7.3 recorded. A record
+    # that doesn't describe it may be left from a copy that's long gone.
+    linked=leads_to_remctl()
+    if os.path.lexists(command) and not linked:
+        try: recorded=read_manifest(manifest,1)["entries"].get("remctl")
+        except (OSError,ValueError,KeyError,TypeError,json.JSONDecodeError): recorded=None
+        if not recorded or not matches(command,recorded): report(6, [command])
     if os.path.lexists(manifest):
-        status, paths = legacy_status(managed)
+        status, paths = legacy_status(managed-{"remctl"} if linked else managed)
         if status: report(status, paths)
-    elif os.path.lexists(command) and not leads_to_remctl(): report(6, [command])
     raise SystemExit(0)
 if os.path.lexists(client_manifest):
     client_present=sorted(name for name in client_managed if os.path.lexists(os.path.join(client,name)))
@@ -1132,6 +1139,9 @@ PY
 # Upgrade a 1.x install that predates ownership manifests. An exact 1.7.1 is
 # adopted in place; unverifiable older files go to the Trash. Both need a yes
 # in Terminal; without one, the installer says what to run and changes nothing.
+# The files stay where they are until the new version is in place: they are moved
+# aside with everything it replaces, so an install that fails puts them back.
+TO_TRASH=()
 resolve_legacy_install() {
     local status="$1" paths="$2" folder="$3" answer listed new_version
     listed="$(printf '%s\n' "$paths" | paste -sd ',' - | sed 's/,/, /g')"
@@ -1158,14 +1168,21 @@ resolve_legacy_install() {
     local target
     while IFS= read -r target; do
         [[ -n "$target" ]] || continue
-        if [[ -x /usr/bin/trash ]]; then
-            /usr/bin/trash "$target" || fail "Could not move $target to the Trash."
-        else
-            mv "$target" "$HOME/.Trash/$(basename "$target").remctl-$(date +%Y%m%d%H%M%S)" || fail "Could not move $target to the Trash."
-        fi
+        TO_TRASH+=("$target")
     done <<< "$paths"
-    installed_bin_owned "$APP_CONTRACT" "$folder" >/dev/null || fail "Some old RemCTL files are still there."
-    echo "Moved the old files to the Trash."
+}
+# Moves the approved files, which the finished install set aside, to the Trash.
+# One that can't go there stays beside its old place under a new name.
+trash_approved_files() {
+    local target kept trash="$HOME/.Trash" stamp; stamp="$(date +%Y%m%d%H%M%S)"
+    if [[ "$CAPABILITY_SIMULATION" == "1" ]]; then trash="$PREFIX/.Trash"; mkdir -p "$trash"; fi
+    for target in ${TO_TRASH[@]+"${TO_TRASH[@]}"}; do
+        [[ -e "$target.remctl-transaction-backup" || -L "$target.remctl-transaction-backup" ]] || continue
+        kept="$target.remctl-old-$stamp"
+        mv "$target.remctl-transaction-backup" "$kept" || continue
+        if [[ "$CAPABILITY_SIMULATION" != "1" && -x /usr/bin/trash ]] && /usr/bin/trash "$kept" 2>/dev/null; then continue; fi
+        mv "$kept" "$trash/" 2>/dev/null || echo "Couldn't move an old file to the Trash. It's at $kept"
+    done
 }
 
 APP_CONTRACT=0
@@ -1283,7 +1300,8 @@ fi
 # ~/bin/remctl, so a new install on a Mac with Raycast gets that link too.
 if [[ "$BIN_DIR" == "$LOCAL_BIN" && "$BIN_DIR_CHOSEN$APP_CONTRACT" == "00" && -z "$PREVIOUS_BIN_DIR$FOUND_BIN_DIR" &&
       ! -e "$BIN_DIR/remctl" && ! -e "$HOME_BIN/remctl" && ! -L "$HOME_BIN/remctl" && ! "$HOME_BIN" -ef "$BIN_DIR" &&
-      -d "$HOME/Library/Application Support/com.raycast.macos" ]] && usable_folder "$HOME_BIN"; then
+      ( -d "$HOME/Library/Application Support/com.raycast.macos" || -d "$HOME/Applications/Raycast.app" ||
+        ( "$CAPABILITY_SIMULATION" != "1" && -d /Applications/Raycast.app ) ) ]] && usable_folder "$HOME_BIN"; then
     if [[ ! -e "$HOME_BIN" && "$DRY_RUN" != "1" ]]; then NEW_FOLDERS+=("$HOME_BIN"); mkdir "$HOME_BIN"; fi
     link_from_home_bin remctl
 fi
@@ -1318,6 +1336,10 @@ if [[ -n "$PREVIOUS_BIN_DIR" && "$PREVIOUS_BIN_DIR" != "$OLD_BIN_DIR" && ! "$PRE
         done
     fi
 fi
+# What the person agreed to move to the Trash and nothing above replaces.
+for target in ${TO_TRASH[@]+"${TO_TRASH[@]}"}; do
+    tr '\0' '\n' < "$PAIRS" | grep -Fxq -- "$target" || add_pair "" "$target"
+done
 # A stale backup is unresolved recovery state; find it before stopping anything.
 # That includes old commands-folder files an interrupted install already moved aside.
 while IFS= read -r -d '' source && IFS= read -r -d '' destination; do
@@ -1409,6 +1431,7 @@ test_wait host
 trap '' HUP INT TERM
 TRANSACTION_ACTIVE=0; COMMITTED=1
 test_wait commit
+trash_approved_files >"$BUILD_STAGE/trash.log" 2>&1 || true
 if ! "$CAPABILITY_PYTHON" -B -I -S - "$JOURNAL" >"$BUILD_STAGE/commit.log" 2>&1 <<'PY'
 import json, os, shutil, sys
 for line in open(sys.argv[1],encoding="utf-8"):
@@ -1421,6 +1444,9 @@ then
     echo -e "${YELLOW}The new generation is active, but old transaction backups could not be removed. Resolve the reported *.remctl-transaction-backup files before reinstalling.${RESET}" >&2
 fi
 SERVICE_QUIESCED=0
+if [[ ${#TO_TRASH[@]} -gt 0 ]]; then
+    if [[ -s "$BUILD_STAGE/trash.log" ]]; then cat "$BUILD_STAGE/trash.log" || true; else echo "Moved the old files to the Trash." || true; fi
+fi
 # Python's caches and the empty folders a pre-2.7.3 install left in the commands folder.
 for module in remctl_runtime remctl_images remctl_serialization remctl_smart_lists remctl_broker remctl_capability_policy remctl_capabilities remctl_mcp remctl_events remctl_workspace remctl_plugin; do
     rm -f -- "$BIN_DIR/__pycache__/${module}.cpython-"*.pyc "$OLD_BIN_DIR/__pycache__/${module}.cpython-"*.pyc 2>/dev/null || true
