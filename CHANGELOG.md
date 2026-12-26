@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- The uninstaller's check that it can write to a folder before it removes anything now covers all of them: the shell completions, the settings folder and the folder that holds it, and a LaunchAgent in a custom folder. In 2.12.0, uninstalling could still stop halfway if one of those was read-only.
+- Uninstalling no longer refuses because of a read-only commands folder whose `remctl` belongs to another tool. RemCTL has nothing to remove there.
+
 ## 2.12.0 — 2026-12-26
 
 ### Commands move to ~/.local/bin

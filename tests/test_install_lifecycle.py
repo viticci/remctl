@@ -287,6 +287,23 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.run_script(UNINSTALL, "--keep-config", environment=environment)
         self.assertFalse(self.agent.exists())
 
+    def test_uninstall_removes_nothing_if_an_old_custom_launchagents_folder_is_read_only(self) -> None:
+        self.run_script(INSTALL, "--shell-completions", "none")
+        environment = dict(self.environment, HOME=str(self.prefix / "home"))
+        environment.pop("REMCTL_LAUNCH_AGENT_DIR")
+        # The folder a newer install would use can be written; the LaunchAgent isn't there.
+        (self.prefix / "home" / "Library" / "LaunchAgents").mkdir(parents=True)
+        before = self.snapshot()
+        self.addCleanup(lambda: self.agents.exists() and self.agents.chmod(0o700))
+        self.agents.chmod(0o500)
+        refused = self.run_script(UNINSTALL, "--keep-config", environment=environment, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(f"Nothing was removed: RemCTL has files in {self.agents}", refused.stdout)
+        self.assertEqual(self.snapshot(), before)
+        self.agents.chmod(0o700)
+        self.run_script(UNINSTALL, "--keep-config", environment=environment)
+        self.assertFalse(self.agent.exists())
+
     def test_stale_backup_error_prints_a_command_that_clears_every_leftover(self) -> None:
         """An interrupted install leaves backups in four folders, some in
         client/completions. Clearing only the folders' top level still failed."""

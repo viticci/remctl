@@ -463,17 +463,29 @@ if [[ "$CLIENT_OWNED" == "1" && -n "$RECORDED_BIN_DIR" && ! "$HOME/bin" -ef "$RE
         esac
     done
 fi
+# Whether the recorded commands folder still has this install's command. A remctl
+# there that belongs to something else stays, with its short names.
+recorded_command_owned() {
+    [[ -n "$RECORDED_BIN_DIR" && -L "$RECORDED_BIN_DIR/remctl" && "$(readlink "$RECORDED_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]
+}
 # Every folder something is about to leave must let this user write, or the
 # uninstall would stop halfway.
+if [[ "$CLIENT_OWNED" == "1" ]]; then WRITE_DIRS+=("$CLIENT_DIR"); fi
+# So far these are folders with RemCTL's own files, some of them one level down.
+for folder in ${WRITE_DIRS[@]+"${WRITE_DIRS[@]}"}; do WRITE_DIRS+=("$folder/completions" "$folder/__pycache__"); done
 if [[ ${#HOME_LINKS[@]} -gt 0 ]]; then WRITE_DIRS+=("$HOME/bin"); fi
-if [[ "$CLIENT_OWNED" == "1" ]]; then
-    WRITE_DIRS+=("$CLIENT_DIR")
-    if [[ -n "$RECORDED_BIN_DIR" && -L "$RECORDED_BIN_DIR/remctl" ]]; then WRITE_DIRS+=("$RECORDED_BIN_DIR"); fi
-fi
-if [[ -d "$APP_PATH" ]]; then WRITE_DIRS+=("$APP_DIR"); fi
-if [[ -f "$AGENT_PATH" ]]; then WRITE_DIRS+=("$LAUNCH_AGENT_DIR"); fi
+if [[ "$CLIENT_OWNED" == "1" ]] && recorded_command_owned; then WRITE_DIRS+=("$RECORDED_BIN_DIR"); fi
+if [[ -f "$AGENT_PATH" ]]; then WRITE_DIRS+=("$(dirname "$AGENT_PATH")"); fi
+REMOVED_TREES=()
+if [[ -d "$APP_PATH" ]]; then REMOVED_TREES+=("$APP_PATH"); fi
+if [[ "$OWNED_BIN_COUNT" -gt 0 && "$KEEP_CONFIG" != "1" && -d "$CONFIG_DIR" ]]; then REMOVED_TREES+=("$CONFIG_DIR"); fi
+for folder in ${REMOVED_TREES[@]+"${REMOVED_TREES[@]}"}; do
+    WRITE_DIRS+=("$(dirname "$folder")")
+    closed="$(find "$folder" -type d ! -perm -u+w ! -empty -print 2>/dev/null | head -n 1 || true)"
+    if [[ -n "$closed" ]]; then WRITE_DIRS+=("$closed"); fi
+done
 for folder in ${WRITE_DIRS[@]+"${WRITE_DIRS[@]}"}; do
-    [[ ! -d "$folder" || -w "$folder" ]] || fail "Nothing was removed: RemCTL has files in $folder, and you can't write to it. Check who owns that folder, then run the uninstaller again."
+    [[ ! -d "$folder" || ( -w "$folder" && -x "$folder" ) ]] || fail "Nothing was removed: RemCTL has files in $folder, and you can't write to it. Check who owns that folder, then run the uninstaller again."
 done
 
 # Never stop a job unless its installed plist proves the exact executable and
@@ -524,7 +536,8 @@ remove_empty_dir() {
     if [[ -d "$path" && ! -L "$path" ]]; then
         if [[ -z "$(find "$path" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]]; then
             if [[ "$DRY_RUN" == "1" ]]; then echo -e "  ${YELLOW}would remove empty dir${RESET} $path"
-            else rmdir -- "$path"; echo -e "  ${GREEN}removed empty dir${RESET} $path"; fi
+            elif rmdir -- "$path" 2>/dev/null; then echo -e "  ${GREEN}removed empty dir${RESET} $path"
+            else echo -e "  ${DIM}left empty dir${RESET} $path"; fi
             REMOVED=$((REMOVED + 1))
         fi
     fi
@@ -568,7 +581,7 @@ if [[ "$CLIENT_OWNED" == "1" ]]; then
         REMOVED_BIN_DIRS+=("$HOME/bin")
     fi
     # The commands' links, only where they still point at this install.
-    if [[ -n "$RECORDED_BIN_DIR" && -L "$RECORDED_BIN_DIR/remctl" && "$(readlink "$RECORDED_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]; then
+    if recorded_command_owned; then
         remove_file "$RECORDED_BIN_DIR/remctl"
         remove_alias "$RECORDED_BIN_DIR/rctl"; remove_alias "$RECORDED_BIN_DIR/reminders"
     fi

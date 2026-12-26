@@ -376,6 +376,35 @@ class CommandsFolderTests(unittest.TestCase):
         self.assert_new_layout(old=())
         self.assertFalse(self.old.exists())
 
+    def test_uninstall_removes_nothing_until_it_can_write_to_every_folder(self) -> None:
+        self.install()
+        settings = self.home / ".config" / "remctl"
+        (settings / "saved").mkdir(parents=True)
+        (settings / "saved" / "settings.json").write_text("{}")
+        folders = (self.client / "completions", settings.parent, settings / "saved")
+        self.addCleanup(lambda: [folder.chmod(0o700) for folder in folders if folder.exists()])
+        before = self.tree()
+        for folder in folders:
+            with self.subTest(folder=folder.name):
+                folder.chmod(0o500)
+                self.assertIn(f"Nothing was removed: RemCTL has files in {folder},", self.run_script(UNINSTALL, fails=True))
+                self.assertEqual(self.tree(), before)
+                folder.chmod(0o700)
+        # Settings that stay don't matter.
+        settings.parent.chmod(0o500)
+        self.run_script(UNINSTALL, "--keep-config")
+        self.assertEqual((self.client.exists(), self.app.exists(), settings.exists()), (False, False, True))
+
+    def test_uninstall_ignores_a_read_only_folder_whose_remctl_is_another_tool(self) -> None:
+        self.install()
+        (self.new / "remctl").unlink()
+        (self.new / "remctl").symlink_to("/usr/bin/true")
+        self.addCleanup(self.new.chmod, 0o700)
+        self.new.chmod(0o500)
+        self.run_script(UNINSTALL)
+        self.assertEqual(self.links(self.new), {"remctl": "/usr/bin/true", "rctl": "remctl", "reminders": "remctl"})
+        self.assertEqual((self.client.exists(), self.app.exists()), (False, False))
+
     def test_a_second_recorded_copy_in_the_new_folder_is_replaced(self) -> None:
         # Before 2.7.3 the disk image could add a copy in ~/bin beside one in ~/.local/bin.
         self.make_old_default(from_2_7_2=True)
