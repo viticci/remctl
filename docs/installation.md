@@ -268,6 +268,8 @@ To go back to 2.11.4, run its installer. It keeps the commands in `~/.local/bin`
 ./uninstall.sh --keep-config
 ```
 
+A build of your own keeps its certificate, and with it the macOS permissions, because the certificate has its own folder that uninstalling leaves alone. If you signed with a certificate you chose, set `REMCTL_CODESIGN_IDENTITY` to it again after uninstalling.
+
 ### Earlier layouts
 
 RemCTL 2.7.3 moved everything except the three commands out of the commands folder. `remctl` there is now a link to the client folder, and `rctl` and `reminders` still point at `remctl`. The first install of 2.7.3 or later moves an older install's files out of `~/bin` after checking them, as one step that's undone if anything fails. AI apps connected to `~/bin/remctl` keep working.

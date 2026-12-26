@@ -1174,14 +1174,15 @@ resolve_legacy_install() {
 # Moves the approved files, which the finished install set aside, to the Trash.
 # One that can't go there stays beside its old place under a new name.
 trash_approved_files() {
-    local target kept trash="$HOME/.Trash" stamp; stamp="$(date +%Y%m%d%H%M%S)"
+    local target kept trash="$HOME/.Trash" stamp number=0; stamp="$(date +%Y%m%d%H%M%S)"
     if [[ "$CAPABILITY_SIMULATION" == "1" ]]; then trash="$PREFIX/.Trash"; mkdir -p "$trash"; fi
     for target in ${TO_TRASH[@]+"${TO_TRASH[@]}"}; do
         [[ -e "$target.remctl-transaction-backup" || -L "$target.remctl-transaction-backup" ]] || continue
-        kept="$target.remctl-old-$stamp"
+        # Two folders can each have a changed file with the same name.
+        number=$((number + 1)); kept="$target.remctl-old-$stamp-$number"
         mv "$target.remctl-transaction-backup" "$kept" || continue
         if [[ "$CAPABILITY_SIMULATION" != "1" && -x /usr/bin/trash ]] && /usr/bin/trash "$kept" 2>/dev/null; then continue; fi
-        mv "$kept" "$trash/" 2>/dev/null || echo "Couldn't move an old file to the Trash. It's at $kept"
+        mv -n "$kept" "$trash/" 2>/dev/null; [[ ! -e "$kept" && ! -L "$kept" ]] || echo "Couldn't move an old file to the Trash. It's at $kept"
     done
 }
 

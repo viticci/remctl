@@ -207,6 +207,20 @@ class CommandsFolderTests(unittest.TestCase):
         self.assertEqual(sorted(self.links(tools)), sorted(COMMANDS))
         self.assertFalse(self.new.exists())
 
+    def test_a_custom_prefix_and_app_folder_are_found_without_naming_them_again(self) -> None:
+        tools = self.home / "My Tools"
+        # A test install keeps its LaunchAgent under PREFIX.
+        chosen = {"PREFIX": str(tools), "REMCTL_APP_DIR": str(tools / "My Apps"), "REMCTL_LAUNCH_AGENT_DIR": str(tools / "Agents")}
+        self.install(**chosen)
+        found = {"REMCTL_LAUNCH_AGENT_DIR": chosen["REMCTL_LAUNCH_AGENT_DIR"]}
+        before = sorted(name for name in self.tree() if name.endswith("RemCTL Capability Host.app"))
+        self.install(**found)
+        self.assertEqual(sorted(name for name in self.tree() if name.endswith("RemCTL Capability Host.app")), before)
+        self.assertEqual(sorted(self.links(tools / "bin")), sorted(COMMANDS))
+        self.assertFalse(self.new.exists() or self.old.exists())
+        self.run_script(UNINSTALL, **found)
+        self.assertEqual((os.listdir(tools / "bin"), os.listdir(tools / "My Apps")), ([], []))
+
     def test_choosing_another_folder_later_takes_the_links_in_home_bin_along(self) -> None:
         self.make_old_default()
         self.install()
@@ -322,15 +336,14 @@ class CommandsFolderTests(unittest.TestCase):
         self.assertIn("They still work", self.install())
         self.assertEqual(self.links(self.old)["remctl"], str(self.client / "remctl"))
         self.assertEqual(sorted(self.links(self.new)), sorted(COMMANDS))
-        # Uninstall takes those links too, once ~/bin can be written, and says so until then.
-        self.assertIn(f"You can't write to {self.old}", self.run_script(UNINSTALL))
-        self.assertEqual((len(self.links(self.old)), self.links(self.new)), (3, {}))
-        self.old.chmod(0o700)
-        shutil.rmtree(self.old)
-        self.make_old_default()
-        self.old.chmod(0o500)
-        self.install()
-        self.old.chmod(0o700)
+        # Uninstall takes those links too, so it needs to write to both folders. Until then it removes nothing.
+        before = self.tree()
+        for closed in (self.old, self.new):
+            self.old.chmod(0o700)
+            closed.chmod(0o500)
+            self.assertIn(f"Nothing was removed: RemCTL has files in {closed}", self.run_script(UNINSTALL, fails=True))
+            self.assertEqual(self.tree(), before)
+            closed.chmod(0o700)
         self.run_script(UNINSTALL)
         self.assertEqual((self.links(self.old), self.links(self.new)), ({}, {}))
         # A new install has nowhere else to go, so it says so and changes nothing.

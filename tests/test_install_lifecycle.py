@@ -706,6 +706,9 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.make_legacy_2x_install()
         changed = self.bin / "remctl_runtime.py"
         changed.write_text(changed.read_text() + "# edited by hand\n")
+        # The same name in the other folder: both edits must reach the Trash.
+        self.client.mkdir(parents=True)
+        (self.client / "remctl_runtime.py").write_text("# another edit\n")
         before = self.snapshot()
         self.environment["REMCTL_TEST_PUBLISH_FAIL_AT"] = "-1"
         status, output = self.run_in_terminal("--shell-completions", "none", answer="y", prompt=b"Move them to the Trash")
@@ -715,9 +718,8 @@ class InstallerLifecycleTests(unittest.TestCase):
         status, output = self.run_in_terminal("--shell-completions", "none", answer="y", prompt=b"Move them to the Trash")
         self.assertEqual(status, 0, output)
         self.assertIn("Moved the old files to the Trash.", output)
-        [kept] = (self.prefix / ".Trash").iterdir()
-        self.assertTrue(kept.name.startswith("remctl_runtime.py.remctl-old-"))
-        self.assertTrue(kept.read_text().endswith("# edited by hand\n"))
+        kept = sorted((self.prefix / ".Trash").glob("remctl_runtime.py.remctl-old-*"), key=lambda path: path.read_text())
+        self.assertEqual([path.read_text().splitlines()[-1] for path in kept], ["# edited by hand", "# another edit"])
         self.assertFalse(changed.exists())
         self.assert_installed_contract()
         self.assert_no_backups()

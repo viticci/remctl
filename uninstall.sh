@@ -424,8 +424,9 @@ echo ""
 # Validate every structured or special artifact before deleting simpler files.
 # This makes a foreign app, plist, or socket a pre-write failure.
 OWNED_BIN_COUNT=0
+WRITE_DIRS=()
 for bin_dir in "${BIN_DIRS[@]}"; do
-    if bin_owned "$bin_dir"; then OWNED_BIN_COUNT=$((OWNED_BIN_COUNT + 1)); fi
+    if bin_owned "$bin_dir"; then OWNED_BIN_COUNT=$((OWNED_BIN_COUNT + 1)); WRITE_DIRS+=("$bin_dir"); fi
 done
 CLIENT_OWNED=0
 if client_owned; then CLIENT_OWNED=1; OWNED_BIN_COUNT=$((OWNED_BIN_COUNT + 1))
@@ -449,6 +450,31 @@ fi
 if [[ "$SKIP_LAUNCHSERVICES" != "1" && -d "$APP_PATH" ]]; then
     [[ -x "$LSREGISTER" ]] || fail "LaunchServices registration tool is unavailable; nothing was changed."
 fi
+
+# The links in ~/bin that lead to the commands (2.12.0 and later), or straight to the
+# client folder: an upgrade that couldn't write to ~/bin left those as they were.
+HOME_LINKS=()
+if [[ "$CLIENT_OWNED" == "1" && -n "$RECORDED_BIN_DIR" && ! "$HOME/bin" -ef "$RECORDED_BIN_DIR" ]]; then
+    for name in remctl rctl reminders; do
+        [[ -L "$HOME/bin/$name" ]] || continue
+        case "$(readlink "$HOME/bin/$name")" in
+            "$RECORDED_BIN_DIR/remctl"|"$CLIENT_DIR/remctl") HOME_LINKS+=("$HOME/bin/$name") ;;
+            remctl) if [[ -L "$HOME/bin/remctl" && "$(readlink "$HOME/bin/remctl")" == "$CLIENT_DIR/remctl" ]]; then HOME_LINKS+=("$HOME/bin/$name"); fi ;;
+        esac
+    done
+fi
+# Every folder something is about to leave must let this user write, or the
+# uninstall would stop halfway.
+if [[ ${#HOME_LINKS[@]} -gt 0 ]]; then WRITE_DIRS+=("$HOME/bin"); fi
+if [[ "$CLIENT_OWNED" == "1" ]]; then
+    WRITE_DIRS+=("$CLIENT_DIR")
+    if [[ -n "$RECORDED_BIN_DIR" && -L "$RECORDED_BIN_DIR/remctl" ]]; then WRITE_DIRS+=("$RECORDED_BIN_DIR"); fi
+fi
+if [[ -d "$APP_PATH" ]]; then WRITE_DIRS+=("$APP_DIR"); fi
+if [[ -f "$AGENT_PATH" ]]; then WRITE_DIRS+=("$LAUNCH_AGENT_DIR"); fi
+for folder in ${WRITE_DIRS[@]+"${WRITE_DIRS[@]}"}; do
+    [[ ! -d "$folder" || -w "$folder" ]] || fail "Nothing was removed: RemCTL has files in $folder, and you can't write to it. Check who owns that folder, then run the uninstaller again."
+done
 
 # Never stop a job unless its installed plist proves the exact executable and
 # socket contract. Never publish removals until launchd proves the job stopped.
@@ -537,24 +563,9 @@ done
 if [[ "$CLIENT_OWNED" == "1" ]]; then
     echo -e "${BLUE}→${RESET} Checking $CLIENT_DIR"
     if [[ -n "$RECORDED_BIN_DIR" ]]; then REMOVED_BIN_DIRS+=("$RECORDED_BIN_DIR"); fi
-    # The links in ~/bin that lead to those commands (2.12.0 and later), or straight to
-    # the client folder: an upgrade that couldn't write to ~/bin left those as they were.
-    if [[ -n "$RECORDED_BIN_DIR" && ! "$HOME/bin" -ef "$RECORDED_BIN_DIR" ]]; then
-        old_links=(); short_target=""
-        if [[ -L "$HOME/bin/remctl" && "$(readlink "$HOME/bin/remctl")" == "$CLIENT_DIR/remctl" ]]; then short_target=remctl; fi
-        for name in remctl rctl reminders; do
-            [[ -L "$HOME/bin/$name" ]] || continue
-            case "$(readlink "$HOME/bin/$name")" in
-                "$RECORDED_BIN_DIR/remctl"|"$CLIENT_DIR/remctl") old_links+=("$HOME/bin/$name") ;;
-                remctl) if [[ -n "$short_target" ]]; then old_links+=("$HOME/bin/$name"); fi ;;
-            esac
-        done
-        if [[ ${#old_links[@]} -gt 0 && ! -w "$HOME/bin" ]]; then
-            echo -e "  ${YELLOW}You can't write to $HOME/bin, so these links to RemCTL stay. They no longer work, and you can delete them:${RESET} ${old_links[*]}"
-        elif [[ ${#old_links[@]} -gt 0 ]]; then
-            for link in "${old_links[@]}"; do remove_file "$link"; done
-            REMOVED_BIN_DIRS+=("$HOME/bin")
-        fi
+    if [[ ${#HOME_LINKS[@]} -gt 0 ]]; then
+        for link in "${HOME_LINKS[@]}"; do remove_file "$link"; done
+        REMOVED_BIN_DIRS+=("$HOME/bin")
     fi
     # The commands' links, only where they still point at this install.
     if [[ -n "$RECORDED_BIN_DIR" && -L "$RECORDED_BIN_DIR/remctl" && "$(readlink "$RECORDED_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]; then
