@@ -5,6 +5,7 @@ import json
 import os
 import plistlib
 import pty
+import pwd
 import re
 import select
 import shutil
@@ -252,10 +253,13 @@ class InstallerLifecycleTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("after resolving symlinks", result.stdout)
                 self.assertFalse((outside / "LaunchAgents").exists())
-            # A non-home spelling must not bypass the non-home prefix rule either.
-            environment = dict(self.environment, PREFIX=str(link), HOME=str(outside),
-                               REMCTL_LAUNCH_AGENT_DIR=str(link / "LaunchAgents"))
-            result = self.run_script(INSTALL, environment=environment, check=False)
+            # Another spelling of the account's real home must not pass as a test folder.
+            real_home = Path(pwd.getpwuid(os.getuid()).pw_dir)
+            home_link = self.prefix / "home-link"
+            home_link.symlink_to(real_home, target_is_directory=True)
+            environment = dict(self.environment, PREFIX=str(home_link), HOME=str(real_home),
+                               REMCTL_LAUNCH_AGENT_DIR=str(home_link / "LaunchAgents"))
+            result = self.run_script(INSTALL, "--dry-run", environment=environment, check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("after resolving symlinks", result.stdout)
             self.assertFalse(self.app.exists())
@@ -594,7 +598,7 @@ class InstallerLifecycleTests(unittest.TestCase):
                 marker = root / "pinged"
                 broker.write_text(f"def ping(*, timeout):\n    open({str(marker)!r}, 'w').write({layout!r})\n")
                 script = (f"transport_available() {{{function}\n}}\n"
-                          f"BIN_DIR={str(commands)!r}; CLIENT_DIR={str(client)!r}; APP_PATH=/nonexistent; SOCKET_PATH=/nonexistent\n"
+                          f"OLD_BIN_DIR={str(commands)!r}; CLIENT_DIR={str(client)!r}; APP_PATH=/nonexistent; SOCKET_PATH=/nonexistent\n"
                           f"CAPABILITY_PYTHON={sys.executable!r}\ntransport_available\n")
                 result = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 0, result.stderr)
