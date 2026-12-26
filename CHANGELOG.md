@@ -4,7 +4,7 @@
 
 ### Fixes
 
-- **Install RemCTL** no longer depends on a second macOS question. On macOS 27, a RemCTL downloaded with a browser could make macOS ask whether to open "RemCTL Capability Host" in the middle of the installation. Without an answer in about 30 seconds, the installation stopped and the previous version came back.
+- **Install RemCTL** no longer brings up a second macOS question. With a RemCTL downloaded in a browser, macOS 27 also asked whether to open "RemCTL Capability Host" in the middle of the installation. Without an answer in about 30 seconds, the installation failed. An update went back to the previous version, and a new install had to be started again.
 - The Codex plugin's completed view starts with the reminders you completed most recently, as Raycast's does. `remctl workspace` does the same when a request for completed reminders doesn't name an order, so Raycast's completed view is right without an update of the extension.
 - `remctl mcp config` prints Hermes settings that work when RemCTL's folder has an emoji in its name.
 
