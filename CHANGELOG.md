@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.11.2 — 2026-12-26
+
+### Fixes
+
+- Raycast's completed reminders start with the ones you completed most recently. In a library with more completed reminders than one page holds, RemCTL picked the page before sorting it, so the latest ones could be missing. The extension needs its next update for this too.
+- The Raycast extension loads every active reminder. It stopped at 10,000 without saying so.
+- In the Codex plugin, the Smart List editor opens a filter that only excludes tags, instead of failing. A filter the visual editor can't show opens as JSON.
+- `remctl mcp status` and `remctl mcp install` recognize a RemCTL server in Codex's `config.toml` however its table is written, such as `[mcp_servers."remctl"]`. RemCTL used to miss it, and didn't remove it when the Codex plugin already provides the same connection.
+- `remctl mcp config` prints TOML that Codex can read when RemCTL's path has an emoji in it.
+- A workspace request for a page of zero reminders is refused. It used to point back at itself forever.
+
+### Maintenance
+
+- About 900 fewer lines of repeated test setup and unused code, with no change in behavior.
+
 ## 2.11.1 — 2026-12-25
 
 ### Fixes
