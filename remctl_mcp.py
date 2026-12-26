@@ -2957,14 +2957,14 @@ def registration_status(cli_path: Path | None = None, *, claude_config: Path | N
     return entries
 
 
-def _toml_value(value: Any) -> str:
-    """A string or list of strings as TOML, which rejects JSON's surrogate escapes and a raw DEL."""
+def _config_value(value: Any) -> str:
+    """A string or list of strings for TOML or YAML. TOML rejects JSON's surrogate escapes, YAML misreads them, and neither takes a raw DEL."""
 
     return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
 def _toml_snippet(command: str, args: list[str]) -> str:
-    return f"[mcp_servers.{SERVER_NAME}]\ncommand = {_toml_value(command)}\nargs = {_toml_value(args)}\n"
+    return f"[mcp_servers.{SERVER_NAME}]\ncommand = {_config_value(command)}\nargs = {_config_value(args)}\n"
 
 
 def config_snippets(cli_path: Path, *, public_cli: Path | None = None) -> dict[str, str]:
@@ -2982,12 +2982,12 @@ def config_snippets(cli_path: Path, *, public_cli: Path | None = None) -> dict[s
         "project-toml": _toml_snippet(project_command, project_args),
         "claude-code": f"claude mcp add --scope user --transport stdio {SERVER_NAME} -- {shell}",
         "codex": f"codex mcp add {SERVER_NAME} -- {shell}",
-        # Hermes Agent reads mcp_servers from ~/.hermes/config.yaml. JSON strings are valid YAML scalars.
+        # Hermes Agent reads mcp_servers from ~/.hermes/config.yaml.
         "hermes": (
             "mcp_servers:\n"
             f"  {SERVER_NAME}:\n"
-            f"    command: {json.dumps(command)}\n"
-            f"    args: {json.dumps(args)}\n"
+            f"    command: {_config_value(command)}\n"
+            f"    args: {_config_value(args)}\n"
             "    timeout: 300  # RemCTL's batch tools allow up to 300 seconds\n"
         ),
     }

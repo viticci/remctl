@@ -42,7 +42,7 @@ SETTINGS_SCHEMA = {"type": "object", "properties": {
 QUERY_SCHEMA = {"type": "object", "properties": {
     "view": {"type": "string", "enum": ["today", "scheduled", "flagged", "urgent", "overdue", "all", "completed", "deleted", "assigned", "list", "smart"]},
     "listId": {"type": "integer"}, "smartId": {"type": "integer"}, "query": {"type": "string", "maxLength": 512},
-    "sort": {"type": "string", "enum": ["manual", "due", "title", "priority"]},
+    "sort": {"type": "string", "enum": ["manual", "due", "title", "priority", "completed"]},
     "includeCompleted": {"type": "boolean"}, "offset": {"type": "integer", "minimum": 0},
     "limit": {"type": "integer", "minimum": 1, "maximum": 500},
 }, "additionalProperties": False}

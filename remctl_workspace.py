@@ -246,11 +246,12 @@ def _read(db, request, api, operation):
                 raise ValueError("This smart list uses filters RemCTL cannot decode")
             selected = [row for row, item in zip(selected, candidates(selected, target["filter"]))
                         if matches_smart(item, target["filter"], today)]
-        order = request.get("sort", "manual")
+        # Completed reminders have no manual order across lists, so the newest come first.
+        order = request.get("sort") or ("completed" if view == "completed" and list_id is None else "manual")
         if order == "manual" and list_id is not None:
             selected = api["sort_reminder_rows_by_identifier_order"](selected, api["q_list_reminder_order"](db, list_id))
         elif order == "completed":
-            # Most recently completed first; the newer reminder wins a tie.
+            # The newer reminder wins a tie.
             selected.sort(key=lambda row: (row["ZCOMPLETIONDATE"] or 0, row["Z_PK"]), reverse=True)
         elif order == "title":
             selected.sort(key=lambda row: str(row["ZTITLE"] or "").casefold())

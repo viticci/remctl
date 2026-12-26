@@ -1263,7 +1263,7 @@ class RegistrationTests(unittest.TestCase):
         self.assertIn(f"  remctl:\n    command: {json.dumps(command)}\n    args: {json.dumps(args)}\n", snippets["hermes"])
         self.assertEqual(remctl_mcp._shell_quote("it's"), "'it'\\''s'")
 
-    def test_toml_snippets_keep_unusual_paths(self):
+    def test_config_snippets_keep_unusual_paths(self):
         import tomllib
 
         for folder in ('Jean "JJ"', "line\\nbreak", "\U0001f4f7", "Città", "del\x7f"):
@@ -1275,6 +1275,9 @@ class RegistrationTests(unittest.TestCase):
                     "project-toml": remctl_mcp.project_server_command(cli),
                 }.items():
                     self.assertEqual(tomllib.loads(snippets[name])["mcp_servers"]["remctl"], {"command": command, "args": args})
+                # Hermes's YAML takes the same quoting; it read JSON's surrogate pairs as two broken characters.
+                for line in snippets["toml"].splitlines()[1:]:
+                    self.assertIn(line.replace(" = ", ": ", 1), snippets["hermes"])
 
     def test_codex_server_is_found_however_its_table_is_written(self):
         plugin = '[plugins."remctl@remctl-local"]\nenabled = true\n'

@@ -331,10 +331,11 @@ class DesktopPluginTests(unittest.TestCase):
         rows = [{"Z_PK": pk, "ZCKIDENTIFIER": f"rem-{pk}", "ZLIST": 1, "ZCOMPLETED": True, "ZFLAGGED": 0,
                  "ZCOMPLETIONDATE": dates[pk]} for pk in range(1, 102)]
         rows[4]["ZCOMPLETIONDATE"] = None
-        for scope in ({}, {"listId": 1}):
+        # The completed view needs no sort of its own (older Raycast extensions and the Codex page send none).
+        for scope in ({}, {"sort": "completed"}, {"sort": "completed", "listId": 1}):
             with self.subTest(scope=scope):
-                first = self.workspace_page(rows, view="completed", sort="completed", limit=100, **scope)
-                last = self.workspace_page(rows, view="completed", sort="completed", limit=100, offset=100, **scope)
+                first = self.workspace_page(rows, view="completed", limit=100, **scope)
+                last = self.workspace_page(rows, view="completed", limit=100, offset=100, **scope)
                 ids = [item["id"] for item in first["items"]]
                 self.assertEqual(ids[:3], [*sorted(order[-2:], reverse=True), order[-3]])
                 self.assertEqual([item["id"] for item in last["items"]], [5])

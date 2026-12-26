@@ -236,7 +236,7 @@ class HTTPReviewTests(unittest.TestCase):
                 conn.request("POST", "/mcp", init, headers)
                 response = conn.getresponse(); response.read()
                 self.assertEqual(response.status, 503)
-                self.httpd.RequestHandlerClass.sessions[session_id].last_used = 0
+                self.httpd.RequestHandlerClass.sessions[session_id].last_used = time.monotonic() - mcp.HTTP_SESSION_TTL - 1
                 conn.request("POST", "/mcp", init, headers)
                 response = conn.getresponse(); response.read()
                 self.assertEqual(response.status, 200)

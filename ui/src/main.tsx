@@ -1893,14 +1893,16 @@ function Workspace() {
                   <div className="heading-actions">
                     <Select
                       aria-label="Sort reminders"
-                      value={query.sort || "manual"}
+                      value={query.sort || (query.view === "completed" ? "completed" : "manual")}
                       onChange={(e) => {
                         const next = { ...query, sort: e.target.value };
                         setQuery(next);
                         refresh(next);
                       }}
                     >
-                      <option value="manual">Manual</option>
+                      {query.view === "completed"
+                        ? <option value="completed">Newest first</option>
+                        : <option value="manual">Manual</option>}
                       <option value="due">Due date</option>
                       <option value="priority">Priority</option>
                       <option value="title">Title</option>
