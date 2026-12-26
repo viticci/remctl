@@ -17,12 +17,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests import installer_safety
+
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL, UNINSTALL = ROOT / "install.sh", ROOT / "uninstall.sh"
 LABEL = "net.macstories.remctl.capability-host"
 COMMANDS = ("remctl", "rctl", "reminders")
-CHOICES = ("PREFIX", "REMCTL_BIN_DIR", "REMCTL_APP_DIR", "REMCTL_LAUNCH_AGENT_DIR", "REMCTL_CONFIG_DIR", "XDG_CONFIG_HOME", "ZDOTDIR")
 
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("swiftc"), "macOS installer test")
@@ -39,8 +40,8 @@ class CommandsFolderTests(unittest.TestCase):
         self.agents.mkdir(parents=True)
         scratch = self.home.parent / "tmp"
         scratch.mkdir()
-        self.environment = {key: value for key, value in os.environ.items() if key not in CHOICES}
-        self.environment.update(HOME=str(self.home), REMCTL_SKIP_LAUNCHSERVICES="1", REMCTL_CODESIGN_IDENTITY="-",
+        self.environment = installer_safety.isolated(self.home)
+        self.environment.update(REMCTL_SKIP_LAUNCHSERVICES="1", REMCTL_CODESIGN_IDENTITY="-",
                                 PYTHONDONTWRITEBYTECODE="1", PATH="/usr/bin:/bin:/usr/sbin:/sbin", TMPDIR=str(scratch))
 
     def run_script(self, script: Path, *arguments: str, fails: bool = False, **environment: str) -> str:
@@ -49,7 +50,7 @@ class CommandsFolderTests(unittest.TestCase):
             arguments = ("--shell-completions", "none", *arguments)
             if built:
                 arguments = ("--prebuilt", built, "--allow-local-build", *arguments)
-        result = subprocess.run([str(script), *arguments], cwd=self.home, env={**self.environment, **environment}, text=True,
+        result = subprocess.run([str(script), *arguments], cwd=self.home, env=installer_safety.check({**self.environment, **environment}), text=True,
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=240)
         self.assertEqual(result.returncode != 0, fails, result.stdout)
         return result.stdout
@@ -141,6 +142,21 @@ class CommandsFolderTests(unittest.TestCase):
         (self.home / "Applications" / "Raycast.app").mkdir(parents=True)
         self.install()
         self.assert_new_layout(old=("remctl",))
+
+    def test_folders_on_path_that_cannot_be_opened_do_not_stop_the_installer(self) -> None:
+        # A root-only /usr/local/bin, as on one of the Macs that runs RemCTL.
+        closed = self.home / "closed"
+        closed.mkdir()
+        self.addCleanup(closed.chmod, 0o700)
+        self.environment["PATH"] = f"{closed}:{self.environment['PATH']}"
+        self.make_old_default()
+        closed.chmod(0)
+        self.install()
+        self.assert_new_layout()
+        # Without a readable record, the installer looks for the commands on PATH.
+        (self.client / ".remctl-install-manifest.json").unlink()
+        self.assertIn("changed since RemCTL installed them", self.install("--dry-run"))
+        self.assertNotIn("Permission denied", self.install("--dry-run"))
 
     # Upgrades from the old default
 
@@ -374,7 +390,7 @@ class CommandsFolderTests(unittest.TestCase):
         built = os.environ.get("REMCTL_TEST_DISTRIBUTION_APP")
         arguments = ["--prebuilt", built, "--allow-local-build"] if built else []
         process = subprocess.Popen([str(INSTALL), "--shell-completions", "none", *arguments], cwd=self.home, text=True,
-                                   env={**self.environment, "REMCTL_TEST_WAIT_AT": moment, "REMCTL_TEST_WAIT_SECONDS": "2"},
+                                   env={**installer_safety.check(self.environment), "REMCTL_TEST_WAIT_AT": moment, "REMCTL_TEST_WAIT_SECONDS": "2"},
                                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         output = ""
         for line in process.stdout:

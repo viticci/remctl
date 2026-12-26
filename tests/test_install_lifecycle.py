@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 
 from remctl_capability_policy import PROTOCOL_VERSION
+from tests import installer_safety
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -91,7 +92,9 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.app = self.apps / APP_NAME
         self.agent = self.agents / f"{LABEL}.plist"
         self.socket = self.prefix / "Library" / "Application Support" / "RemCTL" / "capability-host.sock"
-        self.environment = os.environ.copy()
+        account = tempfile.TemporaryDirectory(prefix="rctl-account-", dir="/private/tmp")
+        self.addCleanup(account.cleanup)
+        self.environment = installer_safety.isolated(Path(account.name))
         self.environment.update(
             {
                 "PREFIX": str(self.prefix),
@@ -121,7 +124,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         result = subprocess.run(
             [str(script), *arguments],
             cwd=ROOT,
-            env=environment or self.environment,
+            env=environment or self.environment if "--dry-run" in arguments else installer_safety.check(environment or self.environment),
             text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
@@ -520,7 +523,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         pid, window = pty.fork()
         if pid == 0:
             os.chdir(ROOT)
-            os.execve(sys.executable, command, dict(self.environment, REMCTL_TEST_WAIT_AT="host"))
+            os.execve(sys.executable, command, dict(installer_safety.check(self.environment), REMCTL_TEST_WAIT_AT="host"))
         output, deadline = b"", time.monotonic() + 120
         while b"test wait" not in output:
             ready, _, _ = select.select([window], [], [], max(0, deadline - time.monotonic()))
@@ -817,7 +820,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.make_legacy_2x_install()
         located = {key: value for key, value in self.environment.items()
                    if key not in {"PREFIX", "REMCTL_BIN_DIR", "REMCTL_APP_DIR"}}
-        located["PATH"] = f"{self.bin}:{os.environ.get('PATH', '')}"
+        located["PATH"] = f"{self.bin}:{self.environment['PATH']}"
         # The uninstaller finds it the same way.
         removed = self.run_script(UNINSTALL, "--dry-run", "--keep-config", environment=located)
         self.assertIn(str(self.bin / "remctl_mcp.py"), removed.stdout)
@@ -859,7 +862,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         (self.client / ".remctl-install-manifest.json").write_text("{not json")
         located = {key: value for key, value in self.environment.items()
                    if key not in {"PREFIX", "REMCTL_BIN_DIR", "REMCTL_APP_DIR"}}
-        located["PATH"] = f"{self.client}:{self.bin}:{os.environ.get('PATH', '')}"
+        located["PATH"] = f"{self.client}:{self.bin}:{self.environment['PATH']}"
         dry = self.run_script(INSTALL, "--dry-run", "--shell-completions", "none", environment=located)
         self.assertIn(f"commands in {self.bin} and the app", dry.stdout)
         self.assertFalse((self.prefix / "bin").exists())
@@ -920,7 +923,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         import fcntl, pty, select, termios
         master, slave = pty.openpty()
         # Ctrl-C reaches only the processes this terminal controls.
-        process = subprocess.Popen([str(INSTALL), *arguments], cwd=ROOT, env=self.environment,
+        process = subprocess.Popen([str(INSTALL), *arguments], cwd=ROOT, env=installer_safety.check(self.environment),
                                    stdin=slave, stdout=slave, stderr=slave, close_fds=True, start_new_session=True,
                                    preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
         os.close(slave)

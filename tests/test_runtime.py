@@ -34,6 +34,18 @@ class TerminalPathTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_folders_that_cannot_be_opened_are_skipped(self):
+        # Another tool can leave /usr/local/bin open to root only, and it stays on PATH.
+        closed, commands = self.home / "closed", self.home / ".local" / "bin"
+        closed.mkdir()
+        commands.mkdir(parents=True)
+        self.addCleanup(lambda: [folder.chmod(0o700) for folder in (closed, self.folder)])
+        closed.chmod(0)
+        self.folder.chmod(0)
+        for path in (f"{closed}:/usr/bin", f"{closed}:{self.folder}:{commands}"):
+            with mock.patch.dict(os.environ, {"PATH": path}):
+                self.assertEqual(remctl_runtime.terminal_path(commands).on_path, str(commands) in path)
+
     def test_only_a_line_that_puts_the_folder_on_path_counts(self):
         adds = [
             'export PATH="$PATH:$HOME/bin"',  # what MailCTL and PhotoCTL write

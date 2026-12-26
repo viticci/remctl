@@ -12,6 +12,8 @@
 
 - Stopping the installer partway puts the previous version back every time. A request to quit that arrived just after the files were swapped could end as a success with backup files left behind, and those blocked the next update.
 - An update that fails no longer leaves empty `.remctl-stage` folders behind when the previous version's service doesn't start again right away. The message now says how to start it.
+- If you change one of RemCTL's files, an update offers to move your copy to the Trash. It now does that only once the new version is in place. Before, an update that then failed left the old commands without that file.
+- The uninstaller checks that it can write to every folder it cleans up before it removes anything. It used to stop halfway.
 
 ## 2.11.4 — 2026-12-26
 

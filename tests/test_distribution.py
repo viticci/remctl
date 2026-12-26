@@ -22,6 +22,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import build_distribution as distribution
 import local_signing
 
+from tests import installer_safety
+
 
 class PluginLauncherTests(unittest.TestCase):
     LAUNCHERS = ("plugins/remctl/mcp.json", "plugins/claude-code/.mcp.json")
@@ -342,7 +344,9 @@ class PrebuiltInstallTests(unittest.TestCase):
         self.app = Path(os.environ["REMCTL_TEST_DISTRIBUTION_APP"]).resolve()
         self.temporary = tempfile.TemporaryDirectory(prefix="rd-", dir="/private/tmp")
         self.root = Path(self.temporary.name)
-        self.env = dict(os.environ, PREFIX=str(self.root), REMCTL_LAUNCH_AGENT_DIR=str(self.root / "agents"), REMCTL_SKIP_LAUNCHSERVICES="1", REMCTL_CONFIG_DIR=str(self.root / ".config/remctl"))
+        account = tempfile.TemporaryDirectory(prefix="rd-account-", dir="/private/tmp")
+        self.addCleanup(account.cleanup)
+        self.env = installer_safety.isolated(Path(account.name), PREFIX=str(self.root), REMCTL_LAUNCH_AGENT_DIR=str(self.root / "agents"), REMCTL_SKIP_LAUNCHSERVICES="1", REMCTL_CONFIG_DIR=str(self.root / ".config/remctl"))
         self.env.pop("REMCTL_CAPABILITY_PYTHON", None)
         self.python = self.app / "Contents/Resources/Python/bin/python3.13"
 
@@ -350,7 +354,7 @@ class PrebuiltInstallTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def install(self, *extra):
-        return subprocess.run([str(ROOT / "install.sh"), "--prebuilt", str(self.app), "--allow-local-build", "--shell-completions", "none", *extra], env=self.env, capture_output=True, text=True, timeout=120)
+        return subprocess.run([str(ROOT / "install.sh"), "--prebuilt", str(self.app), "--allow-local-build", "--shell-completions", "none", *extra], env=installer_safety.check(self.env), capture_output=True, text=True, timeout=120)
 
     def test_install_drops_the_browser_download_mark(self):
         marked = self.root / "download" / self.app.name
@@ -383,7 +387,7 @@ class PrebuiltInstallTests(unittest.TestCase):
         self.assertEqual(upgraded.returncode, 0, upgraded.stdout + upgraded.stderr)
         # Running installation checks must never modify the signed input bundle.
         subprocess.run(["codesign", "--verify", "--deep", "--strict", str(self.app)], check=True, capture_output=True)
-        removed = subprocess.run([str(ROOT / "uninstall.sh"), "--keep-config"], env=self.env, capture_output=True, text=True, timeout=120)
+        removed = subprocess.run([str(ROOT / "uninstall.sh"), "--keep-config"], env=installer_safety.check(self.env), capture_output=True, text=True, timeout=120)
         self.assertEqual(removed.returncode, 0, removed.stdout + removed.stderr)
         self.assertFalse(client.exists())
         self.assertFalse(manifest_path.parent.exists())

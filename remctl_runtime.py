@@ -253,7 +253,8 @@ def terminal_path(folder: Path | str) -> TerminalPath:
     home = Path.home()
     folders = [folder]
     linked = home / "bin" / "remctl"
-    if linked.parent != folder and linked.exists() and os.path.realpath(linked) == os.path.realpath(folder / "remctl"):
+    # Not Path.exists(): on Python 3.13 it raises for a folder this user can't open.
+    if linked.parent != folder and os.path.exists(linked) and os.path.realpath(linked) == os.path.realpath(folder / "remctl"):
         folders.append(linked.parent)
     real = {os.path.realpath(each) for each in folders}
     on_path = any(entry and os.path.realpath(entry) in real for entry in os.environ.get("PATH", "").split(os.pathsep))
@@ -266,7 +267,7 @@ def terminal_path(folder: Path | str) -> TerminalPath:
     elif shell == "bash":
         # bash reads only the first of these, so a new .bash_profile would turn off the others.
         names = (".bash_profile", ".bash_login", ".profile")
-        profile = next((home / name for name in names if (home / name).exists()), home / names[0])
+        profile = next((home / name for name in names if os.path.exists(home / name)), home / names[0])
     elif shell == "fish":
         profile = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "fish" / "conf.d" / "remctl.fish"
     elif shell in ("sh", "dash", "ksh"):
