@@ -390,6 +390,11 @@ class CommandsFolderTests(unittest.TestCase):
                 self.assertIn(f"Nothing was removed: RemCTL has files in {folder},", self.run_script(UNINSTALL, fails=True))
                 self.assertEqual(self.tree(), before)
                 folder.chmod(0o700)
+        # Reset to a file's permissions, a folder can be listed but nothing in it removed.
+        (settings / "saved").chmod(0o600)
+        self.assertIn(f"Nothing was removed: RemCTL has files in {settings / 'saved'},", self.run_script(UNINSTALL, fails=True))
+        (settings / "saved").chmod(0o700)
+        self.assertEqual(self.tree(), before)
         # Settings that stay don't matter.
         settings.parent.chmod(0o500)
         self.run_script(UNINSTALL, "--keep-config")
@@ -403,6 +408,29 @@ class CommandsFolderTests(unittest.TestCase):
         self.new.chmod(0o500)
         self.run_script(UNINSTALL)
         self.assertEqual(self.links(self.new), {"remctl": "/usr/bin/true", "rctl": "remctl", "reminders": "remctl"})
+        self.assertEqual((self.client.exists(), self.app.exists()), (False, False))
+
+    def test_uninstall_finishes_when_the_commands_folder_cannot_be_listed(self) -> None:
+        # Whether other tools still use the folder is then unknown, so it stays on PATH.
+        self.install()
+        (self.new / "remctl").unlink()
+        (self.new / "remctl").symlink_to("/usr/bin/true")
+        profile = self.home / ".zprofile"
+        lines = f'# Added by the RemCTL installer\nexport PATH="$PATH:$HOME/{self.new.relative_to(self.home)}"\n'
+        profile.write_text(lines)
+        self.addCleanup(self.new.chmod, 0o700)
+        self.new.chmod(0o100)
+        self.run_script(UNINSTALL)
+        self.assertEqual((self.client.exists(), self.app.exists(), profile.read_text()), (False, False, lines))
+
+    def test_uninstall_ignores_an_empty_read_only_completions_folder(self) -> None:
+        self.install()
+        completions = self.client / "completions"
+        for file in completions.iterdir():
+            file.unlink()
+        self.addCleanup(lambda: completions.exists() and completions.chmod(0o700))
+        completions.chmod(0o500)
+        self.run_script(UNINSTALL)
         self.assertEqual((self.client.exists(), self.app.exists()), (False, False))
 
     def test_a_second_recorded_copy_in_the_new_folder_is_replaced(self) -> None:

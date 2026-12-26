@@ -468,11 +468,29 @@ fi
 recorded_command_owned() {
     [[ -n "$RECORDED_BIN_DIR" && -L "$RECORDED_BIN_DIR/remctl" && "$(readlink "$RECORDED_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]
 }
+# The first folder in a tree whose contents this user can't remove, if any.
+closed_folder() {
+    "$UNINSTALL_PYTHON" -B -I -S - "$1" <<'PY'
+import os, sys
+def stop(folder): print(folder); sys.exit()
+if not os.path.islink(sys.argv[1]):
+    for folder, folders, files in os.walk(sys.argv[1], onerror=lambda error: stop(error.filename)):
+        if (folders or files) and not os.access(folder, os.R_OK | os.W_OK | os.X_OK): stop(folder)
+PY
+}
+cannot_write() {
+    fail "Nothing was removed: RemCTL has files in $1, and you can't write to it. Check who owns that folder and its permissions, then run the uninstaller again."
+}
 # Every folder something is about to leave must let this user write, or the
 # uninstall would stop halfway.
 if [[ "$CLIENT_OWNED" == "1" ]]; then WRITE_DIRS+=("$CLIENT_DIR"); fi
 # So far these are folders with RemCTL's own files, some of them one level down.
-for folder in ${WRITE_DIRS[@]+"${WRITE_DIRS[@]}"}; do WRITE_DIRS+=("$folder/completions" "$folder/__pycache__"); done
+for folder in ${WRITE_DIRS[@]+"${WRITE_DIRS[@]}"}; do
+    for nested in "$folder/completions" "$folder/__pycache__"; do
+        # An empty one goes with its parent's permission alone.
+        if [[ -d "$nested" && -z "$(find "$nested" -maxdepth 0 -empty 2>/dev/null)" ]]; then WRITE_DIRS+=("$nested"); fi
+    done
+done
 if [[ ${#HOME_LINKS[@]} -gt 0 ]]; then WRITE_DIRS+=("$HOME/bin"); fi
 if [[ "$CLIENT_OWNED" == "1" ]] && recorded_command_owned; then WRITE_DIRS+=("$RECORDED_BIN_DIR"); fi
 if [[ -f "$AGENT_PATH" ]]; then WRITE_DIRS+=("$(dirname "$AGENT_PATH")"); fi
@@ -481,11 +499,11 @@ if [[ -d "$APP_PATH" ]]; then REMOVED_TREES+=("$APP_PATH"); fi
 if [[ "$OWNED_BIN_COUNT" -gt 0 && "$KEEP_CONFIG" != "1" && -d "$CONFIG_DIR" ]]; then REMOVED_TREES+=("$CONFIG_DIR"); fi
 for folder in ${REMOVED_TREES[@]+"${REMOVED_TREES[@]}"}; do
     WRITE_DIRS+=("$(dirname "$folder")")
-    closed="$(find "$folder" -type d ! -perm -u+w ! -empty -print 2>/dev/null | head -n 1 || true)"
-    if [[ -n "$closed" ]]; then WRITE_DIRS+=("$closed"); fi
+    closed="$(closed_folder "$folder")"
+    if [[ -n "$closed" ]]; then cannot_write "$closed"; fi
 done
 for folder in ${WRITE_DIRS[@]+"${WRITE_DIRS[@]}"}; do
-    [[ ! -d "$folder" || ( -w "$folder" && -x "$folder" ) ]] || fail "Nothing was removed: RemCTL has files in $folder, and you can't write to it. Check who owns that folder, then run the uninstaller again."
+    [[ ! -d "$folder" || ( -w "$folder" && -x "$folder" ) ]] || cannot_write "$folder"
 done
 
 # Never stop a job unless its installed plist proves the exact executable and
@@ -616,8 +634,10 @@ added = {f'export PATH="$PATH:{entry}"'.encode(), f'fish_add_path --path --appen
 fish = [os.path.join(base, "fish/conf.d/remctl.fish") for base in (os.environ.get("XDG_CONFIG_HOME"), home + "/.config") if base]
 posix = [os.path.join(os.environ.get("ZDOTDIR") or home, ".zprofile")]
 posix += [os.path.join(home, name) for name in (".zprofile", ".bash_profile", ".bash_login", ".profile")]
-others = [name for name in (os.listdir(folder) if os.path.isdir(folder) else []) if name != ".DS_Store"]
-if dry_run:
+try: others = [name for name in os.listdir(folder) if name != ".DS_Store"]
+except (FileNotFoundError, NotADirectoryError): others = []
+except OSError: others = None  # It can't be listed, so it may hold other commands.
+if dry_run and others:
     others = [name for name in others if name not in ("remctl", "rctl", "reminders")]
 for profile in dict.fromkeys(posix + fish):
     try:
@@ -629,7 +649,9 @@ for profile in dict.fromkeys(posix + fish):
             else:
                 kept.append(lines[index]); index += 1
         if len(kept) == len(lines): continue
-        if others:
+        if others is None:
+            print(f"  kept {folder} on PATH in {profile}, because that folder can't be listed")
+        elif others:
             print(f"  kept {folder} on PATH in {profile}, because other commands are in that folder")
         elif dry_run:
             print(f"  would remove {folder} from PATH in {profile}")
