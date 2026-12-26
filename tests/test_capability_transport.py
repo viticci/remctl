@@ -47,6 +47,36 @@ class _NonTTY:
         return False
 
 
+class _FakeConnection:
+    """A socket that connects and closes but never answers."""
+
+    def settimeout(self, _timeout):
+        pass
+
+    def connect(self, _path):
+        pass
+
+    def close(self):
+        pass
+
+
+class _ResetConnection(_FakeConnection):
+    def recv(self, _size):
+        return b""  # A reset connection reads end-of-file.
+
+
+def _hosted_runtime(root):
+    return remctl_broker.HostedRuntime(
+        app=root / "Host.app",
+        runtime=root,
+        archive_fd=198,
+        cdhash="0" * 40,
+        python=Path(sys.executable),
+        bridge=root / "bridge",
+        private=root / "private",
+    )
+
+
 def _capability(identifier="input-0", purpose="image"):
     return DescriptorCapability(
         identifier=identifier,
@@ -477,19 +507,6 @@ class CapabilityPlannerTests(unittest.TestCase):
         self.assertEqual(sleep.call_count, 2)
 
     def test_run_send_failure_after_send_attempt_is_indeterminate(self):
-        class FakeConnection:
-            def settimeout(self, _timeout):
-                pass
-
-            def connect(self, _path):
-                pass
-
-            def close(self):
-                pass
-
-            def recv(self, _size):
-                return b""  # A reset connection reads end-of-file.
-
         partial = []
 
         def fail_after_partial_send(*_args, **_kwargs):
@@ -498,7 +515,7 @@ class CapabilityPlannerTests(unittest.TestCase):
 
         with (
             mock.patch.object(remctl_broker, "_socket_metadata", return_value={"secure": True}),
-            mock.patch.object(remctl_broker.socket, "socket", return_value=FakeConnection()),
+            mock.patch.object(remctl_broker.socket, "socket", return_value=_ResetConnection()),
             mock.patch.object(remctl_broker, "_send_frame", side_effect=fail_after_partial_send),
         ):
             with self.assertRaises(remctl_broker.HostIndeterminate) as raised:
@@ -511,16 +528,6 @@ class CapabilityPlannerTests(unittest.TestCase):
         self.assertTrue(raised.exception.indeterminate)
 
     def test_run_signals_during_send_are_deferred_until_the_frame_is_complete(self):
-        class FakeConnection:
-            def settimeout(self, _timeout):
-                pass
-
-            def connect(self, _path):
-                pass
-
-            def close(self):
-                pass
-
         for signal_number in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=signal_number):
                 events = []
@@ -539,7 +546,7 @@ class CapabilityPlannerTests(unittest.TestCase):
 
                 with (
                     mock.patch.object(remctl_broker, "_socket_metadata", return_value={"secure": True}),
-                    mock.patch.object(remctl_broker.socket, "socket", return_value=FakeConnection()),
+                    mock.patch.object(remctl_broker.socket, "socket", return_value=_FakeConnection()),
                     mock.patch.object(remctl_broker, "_send_frame", side_effect=send_request),
                     mock.patch.object(remctl_broker, "_send_run_signal_control", side_effect=send_control),
                     mock.patch.object(
@@ -562,16 +569,6 @@ class CapabilityPlannerTests(unittest.TestCase):
                 )
 
     def test_run_signal_handlers_are_active_after_send_and_always_restored(self):
-        class FakeConnection:
-            def settimeout(self, _timeout):
-                pass
-
-            def connect(self, _path):
-                pass
-
-            def close(self):
-                pass
-
         for signal_number in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=signal_number):
                 previous = signal.getsignal(signal_number)
@@ -588,7 +585,7 @@ class CapabilityPlannerTests(unittest.TestCase):
 
                 with (
                     mock.patch.object(remctl_broker, "_socket_metadata", return_value={"secure": True}),
-                    mock.patch.object(remctl_broker.socket, "socket", return_value=FakeConnection()),
+                    mock.patch.object(remctl_broker.socket, "socket", return_value=_FakeConnection()),
                     mock.patch.object(remctl_broker, "_send_frame"),
                     mock.patch.object(
                         remctl_broker,
@@ -609,19 +606,6 @@ class CapabilityPlannerTests(unittest.TestCase):
                 self.assertIs(signal.getsignal(signal_number), previous)
 
     def test_run_signal_handlers_are_restored_when_partial_send_fails(self):
-        class FakeConnection:
-            def settimeout(self, _timeout):
-                pass
-
-            def connect(self, _path):
-                pass
-
-            def close(self):
-                pass
-
-            def recv(self, _size):
-                return b""  # A reset connection reads end-of-file.
-
         previous = {
             signal_number: signal.getsignal(signal_number)
             for signal_number in (signal.SIGINT, signal.SIGTERM)
@@ -634,7 +618,7 @@ class CapabilityPlannerTests(unittest.TestCase):
         forwarded = []
         with (
             mock.patch.object(remctl_broker, "_socket_metadata", return_value={"secure": True}),
-            mock.patch.object(remctl_broker.socket, "socket", return_value=FakeConnection()),
+            mock.patch.object(remctl_broker.socket, "socket", return_value=_ResetConnection()),
             mock.patch.object(remctl_broker, "_send_frame", side_effect=interrupted_partial_send),
         ):
             with self.assertRaises(remctl_broker.HostIndeterminate):
@@ -864,17 +848,6 @@ class MergedOutputTests(unittest.TestCase):
             columns=80,
         )
 
-    def _runtime(self, root):
-        return remctl_broker.HostedRuntime(
-            app=root / "Host.app",
-            runtime=root,
-            archive_fd=198,
-            cdhash="0" * 40,
-            python=Path(sys.executable),
-            bridge=root / "bridge",
-            private=root / "private",
-        )
-
     def test_dispatch_merges_stdout_tty_but_not_prompt_ttys(self):
         cases = (("stdout", True), ("stdin", False), ("stderr", False))
         for purpose, expected in cases:
@@ -988,7 +961,7 @@ class MergedOutputTests(unittest.TestCase):
             ):
                 response = remctl_broker._run_cli(
                     ["today"],
-                    runtime=self._runtime(Path(temp_value)),
+                    runtime=_hosted_runtime(Path(temp_value)),
                     capabilities={},
                     stdin_bytes=b"",
                     timeout=1,
@@ -1325,17 +1298,6 @@ class PredispatchCancellationTests(unittest.TestCase):
             "deadlineEpoch": time.time() + 5,
         }
 
-    def _runtime(self, root):
-        return remctl_broker.HostedRuntime(
-            app=root / "Host.app",
-            runtime=root,
-            archive_fd=198,
-            cdhash="0" * 40,
-            python=Path(sys.executable),
-            bridge=root / "bridge",
-            private=root / "private",
-        )
-
     def test_queued_signal_eof_and_malformed_control_never_spawn(self):
         cases = ("signal", "eof", "malformed")
         expected_codes = {
@@ -1360,7 +1322,7 @@ class PredispatchCancellationTests(unittest.TestCase):
                         remctl_broker._handle_request(
                             self._request(),
                             descriptors=[],
-                            runtime=self._runtime(Path(temp_value)),
+                            runtime=_hosted_runtime(Path(temp_value)),
                             connection=server,
                         )
                     except Exception as exc:
@@ -1451,7 +1413,7 @@ class PredispatchCancellationTests(unittest.TestCase):
                     try:
                         remctl_broker._run_cli(
                             ["add", "Never spawn"],
-                            runtime=self._runtime(root),
+                            runtime=_hosted_runtime(root),
                             capabilities={},
                             stdin_bytes=b"",
                             timeout=5,
@@ -1745,17 +1707,6 @@ class PostSpawnClassificationTests(unittest.TestCase):
         def discard(self, _item):
             raise RuntimeError("cleanup failed")
 
-    def _runtime(self, root):
-        return remctl_broker.HostedRuntime(
-            app=root / "Host.app",
-            runtime=root,
-            archive_fd=198,
-            cdhash="0" * 40,
-            python=Path(sys.executable),
-            bridge=root / "bridge",
-            private=root / "private",
-        )
-
     def _enter_common_patches(self, stack, process):
         patches = (
             mock.patch.object(remctl_broker, "_verify_sealed_bundle"),
@@ -1835,7 +1786,7 @@ class PostSpawnClassificationTests(unittest.TestCase):
                 with self.assertRaises(remctl_broker._ServerError) as raised:
                     remctl_broker._run_cli(
                         ["today"],
-                        runtime=self._runtime(Path(temp_value)),
+                        runtime=_hosted_runtime(Path(temp_value)),
                         capabilities={},
                         stdin_bytes=b"",
                         timeout=1,
@@ -1860,7 +1811,7 @@ class PostSpawnClassificationTests(unittest.TestCase):
                 with self.assertRaises(remctl_broker._ServerError) as raised:
                     remctl_broker._run_cli(
                         ["today"],
-                        runtime=self._runtime(Path(temp_value)),
+                        runtime=_hosted_runtime(Path(temp_value)),
                         capabilities={},
                         stdin_bytes=b"",
                         timeout=1,
@@ -1884,7 +1835,7 @@ class PostSpawnClassificationTests(unittest.TestCase):
                 with self.assertRaises(remctl_broker._ServerError) as raised:
                     remctl_broker._run_cli(
                         ["today"],
-                        runtime=self._runtime(Path(temp_value)),
+                        runtime=_hosted_runtime(Path(temp_value)),
                         capabilities={},
                         stdin_bytes=b"",
                         timeout=1,

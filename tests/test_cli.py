@@ -25,6 +25,109 @@ import remctl_runtime
 from helpers import load_module
 
 
+class Result:
+    """A cursor stand-in with one row, or many."""
+
+    def __init__(self, *, one=None, rows=None):
+        self.one = one
+        self.rows = rows or []
+
+    def fetchone(self):
+        return self.one
+
+    def fetchall(self):
+        return self.rows
+
+
+class CountingConnection:
+    """A database that records every query sent through it."""
+
+    def __init__(self, inner):
+        self._inner = inner
+        self.queries = []
+
+    def execute(self, sql, *args, **kwargs):
+        self.queries.append(sql)
+        return self._inner.execute(sql, *args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+def _timed_add_args(*, title, due, private, **case):
+    """`add` arguments for the Early Reminder and relative alarm checks. Every call builds its own values."""
+
+    return SimpleNamespace(title=title, due=due, private=private, **{**dict(
+        list=None, list_id=None, notes=None, priority=None, flag=False, tags=None, url=None,
+        recurrence=None, alarm=None, private_metadata=False, grocery=False, section=None,
+        section_id=None, new_section=None, subtask=None, image=None, urgent=None,
+        early_reminder=None, location_title=None, latitude=None, longitude=None, radius=100,
+        proximity="arriving", address=None, json=True,
+    ), **case})
+
+
+def _grocery_add_args(*, title, list, private, **case):
+    """`add --grocery` arguments. Every call builds its own values."""
+
+    return SimpleNamespace(title=title, list=list, private=private, **{**dict(
+        list_id=None, notes=None, due=None, priority=None, flag=False, tags=None, url=None,
+        recurrence=None, alarm=None, private_metadata=False, grocery=True, section=None,
+        section_id=None, new_section=None, subtask=None, image=None, flagged=None, urgent=None,
+        location_title=None, latitude=None, longitude=None, radius=100, proximity="arriving",
+        address=None, json=True,
+    ), **case})
+
+
+def _smart_list_create_args(*, name, match, **case):
+    """`smart-list-create` arguments with no filter set. Every call builds its own values."""
+
+    return SimpleNamespace(name=name, match=match, **{**dict(
+        private=True, flagged=False, priority=None, tags=None, tag_match="all", any_tag=False,
+        untagged=False, date=None, date_today_include_past_due=False, date_on=None,
+        date_before=None, date_after=None, date_range=None, date_relative=None, time=None,
+        include_list=None, exclude_list=None, include_list_id=None, exclude_list_id=None,
+        list_match=None, vehicle=None, location_title=None, latitude=None, longitude=None,
+        radius=100.0, proximity="enter", filter_json=None, json=True,
+    ), **case})
+
+
+def _smart_list_edit_args(*, name, match, tag_match, **case):
+    """`smart-list-edit` arguments with no filter set. Every call builds its own values."""
+
+    return SimpleNamespace(name=name, match=match, tag_match=tag_match, **{**dict(
+        smart_list_id=None, private=True, flagged=False, priority=None, tags=None, any_tag=False,
+        untagged=False, date=None, date_today_include_past_due=False, date_on=None,
+        date_before=None, date_after=None, date_range=None, date_relative=None, time=None,
+        include_list=None, exclude_list=None, include_list_id=None, exclude_list_id=None,
+        list_match=None, vehicle=None, location_title=None, latitude=None, longitude=None,
+        radius=100.0, proximity="enter", filter_json=None, json=True,
+    ), **case})
+
+
+def _add_args(*, title, **case):
+    """Plain `add` arguments. Every call builds its own values."""
+
+    return SimpleNamespace(title=title, **{**dict(
+        list=None, list_id=None, notes=None, due=None, priority=None, flag=False, tags=None,
+        url=None, recurrence=None, alarm=None, private=False, private_metadata=False, grocery=False,
+        section=None, section_id=None, new_section=None, subtask=None, image=None, json=True,
+        flagged=None, urgent=None, early_reminder=None, location_title=None, latitude=None,
+        longitude=None, radius=100, proximity="arriving", address=None,
+    ), **case})
+
+
+def _move_args(**case):
+    """`edit` arguments that move reminder 1 to another list. Every call builds its own values."""
+
+    return SimpleNamespace(**{**dict(
+        id=1, json=True, title=None, list=None, list_id=None, notes=None, priority=None, due=None,
+        url=None, recurrence=None, alarm=None, private=False, private_metadata=False, tags=None,
+        grocery=False, section=None, section_id=None, new_section=None, subtask=None, image=None,
+        flagged=None, urgent=None, early_reminder=None, location_title=None, latitude=None,
+        longitude=None, radius=100, proximity="arriving", address=None,
+    ), **case})
+
+
 class CliTests(unittest.TestCase):
     _absent_host_status = {
         "status": "error",
@@ -2787,35 +2890,8 @@ class CliTests(unittest.TestCase):
         self.assertIn("--private", stderr.getvalue())
 
     def test_add_early_reminder_rejects_without_private_before_bridge(self):
-        args = SimpleNamespace(
-            title="Leave early",
-            list="Work",
-            list_id=None,
-            notes=None,
-            due="2026-05-18 14:00",
-            priority=None,
-            flag=False,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=False,
-            private_metadata=False,
-            grocery=False,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            urgent=None,
-            early_reminder="15m",
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-            json=True,
+        args = _timed_add_args(
+            title="Leave early", list="Work", due="2026-05-18 14:00", private=False, early_reminder="15m",
         )
         with (
             mock.patch.object(self.remctl, "bridge_call") as bridge_call,
@@ -2848,35 +2924,8 @@ class CliTests(unittest.TestCase):
             osa.assert_not_called()
 
     def test_add_early_reminder_requires_due_date_before_bridge(self):
-        args = SimpleNamespace(
-            title="Leave early",
-            list="Work",
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=False,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=True,
-            private_metadata=False,
-            grocery=False,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            urgent=None,
-            early_reminder="15m",
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-            json=True,
+        args = _timed_add_args(
+            title="Leave early", list="Work", due=None, private=True, early_reminder="15m",
         )
         with (
             mock.patch.object(self.remctl, "bridge_call") as bridge_call,
@@ -2891,36 +2940,7 @@ class CliTests(unittest.TestCase):
 
     def test_add_relative_alarm_requires_due_date_before_bridge(self):
         # A relative alarm counts back from the due date; saved without one, it never fires.
-        args = SimpleNamespace(
-            title="Stretch",
-            list=None,
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=False,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm="15m",
-            private=False,
-            private_metadata=False,
-            grocery=False,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            urgent=None,
-            early_reminder=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-            json=True,
-        )
+        args = _timed_add_args(title="Stretch", due=None, alarm="15m", private=False)
         with (
             mock.patch.object(self.remctl, "bridge_call") as bridge_call,
             mock.patch.object(self.remctl, "bridge_call_result") as bridge_call_result,
@@ -2937,36 +2957,7 @@ class CliTests(unittest.TestCase):
         self.assertFalse(self.remctl.alarm_is_relative(None))
 
     def test_add_grocery_rejects_without_private_before_bridge(self):
-        args = SimpleNamespace(
-            title="Milk",
-            list="Groceries",
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=False,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=False,
-            private_metadata=False,
-            grocery=True,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            flagged=None,
-            urgent=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-            json=True,
-        )
+        args = _grocery_add_args(title="Milk", list="Groceries", private=False)
         with (
             mock.patch.object(self.remctl, "bridge_call") as bridge_call,
             contextlib.redirect_stderr(io.StringIO()) as stderr,
@@ -2979,36 +2970,7 @@ class CliTests(unittest.TestCase):
 
     def test_add_grocery_reports_reminders_auto_categorization(self):
         db = self._list_db(["Groceries"], grocery_locales={"Groceries": "en_US"})
-        args = SimpleNamespace(
-            title="Milk",
-            list="Groceries",
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=False,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=True,
-            private_metadata=False,
-            grocery=True,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            flagged=None,
-            urgent=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-            json=True,
-        )
+        args = _grocery_add_args(title="Milk", list="Groceries", private=True)
         bridge_result = self._bridge_result({"status": "created", "id": "REM-1"})
         try:
             with (
@@ -3032,36 +2994,7 @@ class CliTests(unittest.TestCase):
 
     def test_add_grocery_falls_back_to_private_categorizer_when_needed(self):
         db = self._list_db(["Groceries"], grocery_locales={"Groceries": "en_US"})
-        args = SimpleNamespace(
-            title="Milk",
-            list="Groceries",
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=False,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=True,
-            private_metadata=False,
-            grocery=True,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            flagged=None,
-            urgent=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-            json=True,
-        )
+        args = _grocery_add_args(title="Milk", list="Groceries", private=True)
         bridge_result = self._bridge_result({"status": "created", "id": "REM-1"})
         section_results = iter([None, "Dairy, Eggs & Cheese"])
         try:
@@ -3110,36 +3043,7 @@ class CliTests(unittest.TestCase):
 
     def test_add_grocery_rejects_standard_target_list(self):
         db = self._list_db(["Work"])
-        args = SimpleNamespace(
-            title="Milk",
-            list="Work",
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=False,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=True,
-            private_metadata=False,
-            grocery=True,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            flagged=None,
-            urgent=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-            json=True,
-        )
+        args = _grocery_add_args(title="Milk", list="Work", private=True)
         try:
             with (
                 mock.patch.object(self.remctl, "open_db", return_value=db),
@@ -3521,37 +3425,8 @@ class CliTests(unittest.TestCase):
 
     def test_smart_list_create_builds_official_multi_filter_payload(self):
         db = self._smart_list_db()
-        args = SimpleNamespace(
-            name="Any Reminders Today",
-            private=True,
-            match="any",
-            flagged=False,
-            priority="high,medium",
-            tags=None,
-            tag_match="all",
-            any_tag=False,
-            untagged=False,
-            date="today",
-            date_today_include_past_due=False,
-            date_on=None,
-            date_before=None,
-            date_after=None,
-            date_range=None,
-            date_relative=None,
-            time=None,
-            include_list=["Reminders"],
-            exclude_list=None,
-            include_list_id=None,
-            exclude_list_id=None,
-            list_match=None,
-            vehicle=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100.0,
-            proximity="enter",
-            filter_json=None,
-            json=True,
+        args = _smart_list_create_args(
+            name="Any Reminders Today", match="any", priority="high,medium", date="today", include_list=["Reminders"],
         )
         try:
             with (
@@ -3647,38 +3522,7 @@ class CliTests(unittest.TestCase):
 
     def test_smart_list_create_resolves_include_list_id_to_object_uuid(self):
         db = self._smart_list_db()
-        args = SimpleNamespace(
-            name="List ID Filter",
-            private=True,
-            match="all",
-            flagged=False,
-            priority=None,
-            tags=None,
-            tag_match="all",
-            any_tag=False,
-            untagged=False,
-            date=None,
-            date_today_include_past_due=False,
-            date_on=None,
-            date_before=None,
-            date_after=None,
-            date_range=None,
-            date_relative=None,
-            time=None,
-            include_list=None,
-            exclude_list=None,
-            include_list_id=[10],
-            exclude_list_id=None,
-            list_match=None,
-            vehicle=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100.0,
-            proximity="enter",
-            filter_json=None,
-            json=True,
-        )
+        args = _smart_list_create_args(name="List ID Filter", match="all", include_list_id=[10])
         try:
             with (
                 mock.patch.object(self.remctl, "private_available", return_value=True),
@@ -3699,38 +3543,7 @@ class CliTests(unittest.TestCase):
 
     def test_smart_list_create_rejects_multiple_include_lists_before_helper(self):
         db = self._smart_list_db()
-        args = SimpleNamespace(
-            name="List Union Filter",
-            private=True,
-            match="all",
-            flagged=False,
-            priority=None,
-            tags=None,
-            tag_match="all",
-            any_tag=False,
-            untagged=False,
-            date=None,
-            date_today_include_past_due=False,
-            date_on=None,
-            date_before=None,
-            date_after=None,
-            date_range=None,
-            date_relative=None,
-            time=None,
-            include_list=None,
-            exclude_list=None,
-            include_list_id=[10, 11],
-            exclude_list_id=None,
-            list_match=None,
-            vehicle=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100.0,
-            proximity="enter",
-            filter_json=None,
-            json=True,
-        )
+        args = _smart_list_create_args(name="List Union Filter", match="all", include_list_id=[10, 11])
         db.execute(
             "INSERT INTO ZREMCDBASELIST "
             "(Z_PK, ZNAME, ZCKIDENTIFIER, ZMARKEDFORDELETION, Z_ENT, ZSMARTLISTTYPE, ZFILTERDATA) "
@@ -3754,39 +3567,7 @@ class CliTests(unittest.TestCase):
 
     def test_smart_list_edit_replaces_filter_for_custom_match(self):
         db = self._smart_list_db()
-        args = SimpleNamespace(
-            name="High Priority",
-            smart_list_id=None,
-            private=True,
-            match="all",
-            flagged=False,
-            priority=None,
-            tags=None,
-            tag_match="all",
-            any_tag=False,
-            untagged=False,
-            date="today",
-            date_today_include_past_due=False,
-            date_on=None,
-            date_before=None,
-            date_after=None,
-            date_range=None,
-            date_relative=None,
-            time=None,
-            include_list=None,
-            exclude_list=None,
-            include_list_id=None,
-            exclude_list_id=None,
-            list_match=None,
-            vehicle=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100.0,
-            proximity="enter",
-            filter_json=None,
-            json=True,
-        )
+        args = _smart_list_edit_args(name="High Priority", match="all", tag_match="all", date="today")
         try:
             with (
                 mock.patch.object(self.remctl, "private_available", return_value=True),
@@ -4377,37 +4158,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(payload["resolvedList"]["method"], "normalized")
 
     def test_cmd_add_surfaces_eventkit_access_error_without_applescript_fallback(self):
-        args = SimpleNamespace(
-            title="Tarea de prueba",
-            list=None,
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=False,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=False,
-            private_metadata=False,
-            grocery=False,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            json=True,
-            flagged=None,
-            urgent=None,
-            early_reminder=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-        )
+        args = _add_args(title="Tarea de prueba")
         bridge_result = self._bridge_result(
             {
                 "status": "error",
@@ -4564,37 +4315,7 @@ class CliTests(unittest.TestCase):
         db.execute("DELETE FROM ZREMCDBASELIST")
         db.execute("INSERT INTO ZREMCDBASELIST (Z_PK, ZNAME) VALUES (1, 'Work')")
         self._insert_lookup_reminder(db, 99, "Dup test", list_pk=1, ckid="RECOVERED-ID")
-        args = SimpleNamespace(
-            title="Dup test",
-            list="Work",
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=False,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=False,
-            private_metadata=False,
-            grocery=False,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            json=True,
-            flagged=None,
-            urgent=None,
-            early_reminder=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-        )
+        args = _add_args(title="Dup test", list="Work")
         bridge_result = self._bridge_result({"status": "error", "message": "Save failed"}, returncode=1)
         try:
             with (
@@ -4624,13 +4345,7 @@ class CliTests(unittest.TestCase):
         db.execute("DELETE FROM ZREMCDBASELIST")
         db.execute("INSERT INTO ZREMCDBASELIST (Z_PK, ZNAME) VALUES (1, 'Work')")
         self._insert_lookup_reminder(db, 99, "Dup test", list_pk=1, ckid="RECOVERED-ID")
-        args = SimpleNamespace(
-            title="Dup test", list="Work", list_id=None, notes=None, due=None, priority=None, flag=True,
-            tags=None, url=None, recurrence=None, alarm=None, private=False, private_metadata=False,
-            grocery=False, section=None, section_id=None, new_section=None, subtask=None, image=None,
-            json=True, flagged=None, urgent=None, early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _add_args(title="Dup test", list="Work", flag=True)
         bridge_result = self._bridge_result({"status": "error", "message": "Save failed"}, returncode=1)
         try:
             with (
@@ -4657,37 +4372,7 @@ class CliTests(unittest.TestCase):
 
     def test_cmd_add_falls_back_to_applescript_when_reminder_absent_after_generic_bridge_error(self):
         db = self._due_window_db()
-        args = SimpleNamespace(
-            title="Fresh task",
-            list=None,
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=False,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=False,
-            private_metadata=False,
-            grocery=False,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            json=True,
-            flagged=None,
-            urgent=None,
-            early_reminder=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-        )
+        args = _add_args(title="Fresh task")
         bridge_result = self._bridge_result({"status": "error", "message": "Save failed"}, returncode=1)
         try:
             with (
@@ -4710,37 +4395,7 @@ class CliTests(unittest.TestCase):
         db.execute("DELETE FROM ZREMCDBASELIST")
         db.execute("INSERT INTO ZREMCDBASELIST (Z_PK, ZNAME) VALUES (1, 'Work')")
         self._insert_lookup_reminder(db, 42, "Flagged task", list_pk=1, ckid="FLAG-ID")
-        args = SimpleNamespace(
-            title="Flagged task",
-            list="Work",
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=True,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=False,
-            private_metadata=False,
-            grocery=False,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            json=True,
-            flagged=None,
-            urgent=None,
-            early_reminder=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-        )
+        args = _add_args(title="Flagged task", list="Work", flag=True)
         try:
             with (
                 mock.patch.object(self.remctl, "bridge_available", return_value=True),
@@ -4768,37 +4423,7 @@ class CliTests(unittest.TestCase):
         flag_try.assert_called_once_with("FLAG-ID", flagged=True)
 
     def test_cmd_add_flag_applescript_failure_warns_without_failing(self):
-        args = SimpleNamespace(
-            title="Flagged task",
-            list="Work",
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=True,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=False,
-            private_metadata=False,
-            grocery=False,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            json=False,
-            flagged=None,
-            urgent=None,
-            early_reminder=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-        )
+        args = _add_args(title="Flagged task", list="Work", flag=True, json=False)
         with (
             mock.patch.object(self.remctl, "bridge_available", return_value=True),
             mock.patch.object(
@@ -4829,37 +4454,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("-1743", stderr.getvalue())
 
     def test_cmd_add_flag_applescript_failure_surfaces_warning_in_json(self):
-        args = SimpleNamespace(
-            title="Flagged task",
-            list="Work",
-            list_id=None,
-            notes=None,
-            due=None,
-            priority=None,
-            flag=True,
-            tags=None,
-            url=None,
-            recurrence=None,
-            alarm=None,
-            private=False,
-            private_metadata=False,
-            grocery=False,
-            section=None,
-            section_id=None,
-            new_section=None,
-            subtask=None,
-            image=None,
-            json=True,
-            flagged=None,
-            urgent=None,
-            early_reminder=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100,
-            proximity="arriving",
-            address=None,
-        )
+        args = _add_args(title="Flagged task", list="Work", flag=True)
         with (
             mock.patch.object(self.remctl, "bridge_available", return_value=True),
             mock.patch.object(
@@ -6829,22 +6424,6 @@ class CliTests(unittest.TestCase):
         payload = bridge_call.call_args.args[0]
         self.assertEqual(payload["action"], expected_action)
 
-    def _assert_applescript_first(self, cmd_name, args, script_contains):
-        reminder = self._FAKE_REMINDER
-        with (
-            mock.patch.object(self.remctl, "open_db", return_value=None),
-            mock.patch.object(self.remctl, "q_reminder", return_value=reminder),
-            mock.patch.object(self.remctl, "osa_by_id_try", return_value=True) as osa_try,
-            mock.patch.object(self.remctl, "bridge_available", return_value=True),
-            mock.patch.object(self.remctl, "bridge_call") as bridge_call,
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
-            getattr(self.remctl, cmd_name)(args)
-        osa_try.assert_called_once()
-        action = osa_try.call_args.args[1]
-        self.assertIn(script_contains, action)
-        bridge_call.assert_not_called()
-
     def test_cmd_done_is_bridge_first(self):
         self._assert_bridge_first("cmd_done", SimpleNamespace(id=1, json=True), "complete")
 
@@ -7229,27 +6808,7 @@ class CliTests(unittest.TestCase):
         from datetime import datetime
 
         old_due = datetime(2026, 5, 26, 15, 0, 0)
-        reminder = dict(self._FAKE_REMINDER)
-        reminder.update({
-            "Z_PK": 1,
-            "ZDUEDATE": self.remctl.to_ts(old_due),
-            "ZDISPLAYDATEDATE": self.remctl.to_ts(old_due),
-        })
-        alarm_rows = [{
-            "alarm_id": 7,
-            "time_interval": None,
-            "latitude": None,
-            "longitude": None,
-            "date_components": json.dumps({
-                "year": 2026,
-                "month": 5,
-                "day": 26,
-                "hour": 15,
-                "minute": 0,
-                "second": 0,
-                "timeZone": {"identifier": "Europe/Rome"},
-            }),
-        }]
+        reminder, alarm_rows = self._reminder_with_alarm(due=old_due, display=old_due, alarm=old_due)
 
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
@@ -7283,27 +6842,7 @@ class CliTests(unittest.TestCase):
         from datetime import datetime
 
         old_due = datetime(2026, 5, 26, 15, 0, 0)
-        reminder = dict(self._FAKE_REMINDER)
-        reminder.update({
-            "Z_PK": 1,
-            "ZDUEDATE": self.remctl.to_ts(old_due),
-            "ZDISPLAYDATEDATE": self.remctl.to_ts(old_due),
-        })
-        alarm_rows = [{
-            "alarm_id": 7,
-            "time_interval": None,
-            "latitude": None,
-            "longitude": None,
-            "date_components": json.dumps({
-                "year": 2026,
-                "month": 5,
-                "day": 26,
-                "hour": 15,
-                "minute": 0,
-                "second": 0,
-                "timeZone": {"identifier": "Europe/Rome"},
-            }),
-        }]
+        reminder, alarm_rows = self._reminder_with_alarm(due=old_due, display=old_due, alarm=old_due)
 
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
@@ -7336,27 +6875,8 @@ class CliTests(unittest.TestCase):
         from datetime import datetime
 
         old_due = datetime(2026, 5, 26, 15, 0, 0)
-        reminder = dict(self._FAKE_REMINDER)
-        reminder.update({
-            "Z_PK": 1,
-            "ZDUEDATE": self.remctl.to_ts(old_due),
-            "ZDISPLAYDATEDATE": self.remctl.to_ts(datetime(2026, 5, 26, 9, 0, 0)),
-        })
-        alarm_rows = [{
-            "alarm_id": 7,
-            "time_interval": None,
-            "latitude": None,
-            "longitude": None,
-            "date_components": json.dumps({
-                "year": 2026,
-                "month": 5,
-                "day": 26,
-                "hour": 9,
-                "minute": 0,
-                "second": 0,
-                "timeZone": {"identifier": "Europe/Rome"},
-            }),
-        }]
+        early = datetime(2026, 5, 26, 9, 0, 0)
+        reminder, alarm_rows = self._reminder_with_alarm(due=old_due, display=early, alarm=early)
 
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
@@ -7389,27 +6909,7 @@ class CliTests(unittest.TestCase):
 
         current_due = datetime(2026, 5, 26, 16, 0, 0)
         custom_alarm = datetime(2026, 5, 26, 15, 0, 0)
-        reminder = dict(self._FAKE_REMINDER)
-        reminder.update({
-            "Z_PK": 1,
-            "ZDUEDATE": self.remctl.to_ts(current_due),
-            "ZDISPLAYDATEDATE": self.remctl.to_ts(custom_alarm),
-        })
-        alarm_rows = [{
-            "alarm_id": 7,
-            "time_interval": None,
-            "latitude": None,
-            "longitude": None,
-            "date_components": json.dumps({
-                "year": 2026,
-                "month": 5,
-                "day": 26,
-                "hour": 15,
-                "minute": 0,
-                "second": 0,
-                "timeZone": {"identifier": "Europe/Rome"},
-            }),
-        }]
+        reminder, alarm_rows = self._reminder_with_alarm(due=current_due, display=custom_alarm, alarm=custom_alarm)
 
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
@@ -7444,27 +6944,7 @@ class CliTests(unittest.TestCase):
         from datetime import datetime
 
         old_due = datetime(2026, 5, 26, 15, 0, 0)
-        reminder = dict(self._FAKE_REMINDER)
-        reminder.update({
-            "Z_PK": 1,
-            "ZDUEDATE": self.remctl.to_ts(old_due),
-            "ZDISPLAYDATEDATE": self.remctl.to_ts(old_due),
-        })
-        alarm_rows = [{
-            "alarm_id": 7,
-            "time_interval": None,
-            "latitude": None,
-            "longitude": None,
-            "date_components": json.dumps({
-                "year": 2026,
-                "month": 5,
-                "day": 26,
-                "hour": 15,
-                "minute": 0,
-                "second": 0,
-                "timeZone": {"identifier": "Europe/Rome"},
-            }),
-        }]
+        reminder, alarm_rows = self._reminder_with_alarm(due=old_due, display=old_due, alarm=old_due)
 
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
@@ -7510,6 +6990,17 @@ class CliTests(unittest.TestCase):
                 "timeZone": {"identifier": "Europe/Rome"},
             }),
         }
+
+    def _reminder_with_alarm(self, *, due, display, alarm):
+        """A reminder with its due and display dates, and the one absolute alarm it has."""
+
+        reminder = {
+            **self._FAKE_REMINDER,
+            "Z_PK": 1,
+            "ZDUEDATE": self.remctl.to_ts(due),
+            "ZDISPLAYDATEDATE": self.remctl.to_ts(display),
+        }
+        return reminder, [self._absolute_alarm_row(7, alarm)]
 
     def _bridge_payloads_for_due_edit(self, reminder, alarm_rows, due, alarm=None):
         with (
@@ -7848,15 +7339,7 @@ class CliTests(unittest.TestCase):
 
     def test_cmd_edit_moves_reminder_to_list_through_eventkit_bridge(self):
         reminder = {**self._FAKE_REMINDER, "Z_PK": 1}
-        args = SimpleNamespace(
-            id=1, json=True, title=None, list="Projects", list_id=None,
-            notes=None, priority=None, due=None, url=None, recurrence=None,
-            alarm=None, private=False, private_metadata=False, tags=None,
-            grocery=False, section=None, section_id=None, new_section=None,
-            subtask=None, image=None, flagged=None, urgent=None,
-            early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _move_args(list="Projects")
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
             mock.patch.object(self.remctl, "q_reminder", return_value=reminder),
@@ -7887,15 +7370,7 @@ class CliTests(unittest.TestCase):
 
     def test_cmd_edit_moves_by_list_id_and_reports_resolved_list(self):
         reminder = {**self._FAKE_REMINDER, "Z_PK": 1}
-        args = SimpleNamespace(
-            id=1, json=True, title=None, list=None, list_id=9,
-            notes=None, priority=None, due=None, url=None, recurrence=None,
-            alarm=None, private=False, private_metadata=False, tags=None,
-            grocery=False, section=None, section_id=None, new_section=None,
-            subtask=None, image=None, flagged=None, urgent=None,
-            early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _move_args(list_id=9)
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
             mock.patch.object(self.remctl, "q_reminder", return_value=reminder),
@@ -7929,15 +7404,7 @@ class CliTests(unittest.TestCase):
             {"Z_PK": 3, "ZCKIDENTIFIER": "CHILD-2"},
         ]
         target = {"id": 9, "title": "Projects", "requested": "9", "method": "id", "objectUUID": "LIST-UUID"}
-        args = SimpleNamespace(
-            id=1, json=True, title=None, list=None, list_id=9,
-            notes=None, priority=None, due=None, url=None, recurrence=None,
-            alarm=None, private=False, private_metadata=False, tags=None,
-            grocery=False, section=None, section_id=None, new_section=None,
-            subtask=None, image=None, flagged=None, urgent=None,
-            early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _move_args(list_id=9)
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
             mock.patch.object(self.remctl, "q_reminder", return_value=reminder),
@@ -7981,15 +7448,7 @@ class CliTests(unittest.TestCase):
         reminder = dict(self._FAKE_REMINDER)
         reminder["Z_PK"] = 1
         reminder["ZLIST"] = 7
-        args = SimpleNamespace(
-            id=1, json=True, title="New title", list=None, list_id=9,
-            notes=None, priority=None, due=None, url=None, recurrence=None,
-            alarm=None, private=False, private_metadata=False, tags=None,
-            grocery=False, section=None, section_id=None, new_section=None,
-            subtask=None, image=None, flagged=None, urgent=None,
-            early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _move_args(title="New title", list_id=9)
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
             mock.patch.object(self.remctl, "q_reminder", return_value=reminder),
@@ -8015,15 +7474,7 @@ class CliTests(unittest.TestCase):
         reminder["Z_PK"] = 1
         reminder["ZLIST"] = 7
         target = {"id": 9, "title": "Shared Tasks", "requested": "Shared Tasks", "method": "exact", "objectUUID": "LIST-UUID"}
-        args = SimpleNamespace(
-            id=1, json=True, title=None, list="Shared Tasks", list_id=None,
-            notes=None, priority=None, due=None, url=None, recurrence=None,
-            alarm=None, private=False, private_metadata=False, tags=None,
-            grocery=False, section=None, section_id=None, new_section=None,
-            subtask=None, image=None, flagged=None, urgent=None,
-            early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _move_args(list="Shared Tasks")
         bridge_result = self._bridge_result(
             {"status": "error", "message": "Update failed: Cannot move reminder to a calendar in a different store"},
             returncode=1,
@@ -8065,15 +7516,7 @@ class CliTests(unittest.TestCase):
         reminder = dict(self._FAKE_REMINDER)
         reminder["Z_PK"] = 1
         reminder["ZLIST"] = 7
-        args = SimpleNamespace(
-            id=1, json=True, title=None, list="Projects", list_id=None,
-            notes=None, priority=None, due=None, url=None, recurrence=None,
-            alarm=None, private=False, private_metadata=False, tags=None,
-            grocery=False, section=None, section_id=None, new_section=None,
-            subtask=None, image=None, flagged=None, urgent=None,
-            early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _move_args(list="Projects")
         bridge_result = self._bridge_result(
             {
                 "status": "error",
@@ -8112,15 +7555,7 @@ class CliTests(unittest.TestCase):
         reminder = dict(self._FAKE_REMINDER)
         reminder["Z_PK"] = 1
         reminder["ZLIST"] = 7
-        args = SimpleNamespace(
-            id=1, json=True, title="New title", list="Projects", list_id=None,
-            notes=None, priority=None, due=None, url=None, recurrence=None,
-            alarm=None, private=False, private_metadata=False, tags=None,
-            grocery=False, section=None, section_id=None, new_section=None,
-            subtask=None, image=None, flagged=None, urgent=None,
-            early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _move_args(title="New title", list="Projects")
         bridge_result = self._bridge_result(
             {"status": "error", "message": "Update failed: Cannot move reminder to a calendar in a different store"},
             returncode=1,
@@ -8149,15 +7584,7 @@ class CliTests(unittest.TestCase):
         reminder = dict(self._FAKE_REMINDER)
         reminder["Z_PK"] = 1
         reminder["ZLIST"] = 7
-        args = SimpleNamespace(
-            id=1, json=True, title=None, list="Projects", list_id=None,
-            notes=None, priority=None, due=None, url=None, recurrence=None,
-            alarm=None, private=False, private_metadata=False, tags=None,
-            grocery=False, section=None, section_id=None, new_section=None,
-            subtask=None, image=None, flagged=None, urgent=None,
-            early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _move_args(list="Projects")
         bridge_result = self._bridge_result(
             {"status": "error", "message": "Reminder not found for id: DEAD-BEEF"},
             returncode=1,
@@ -8236,15 +7663,7 @@ class CliTests(unittest.TestCase):
 
     def test_cmd_edit_resolves_private_section_against_destination_list(self):
         reminder = {**self._FAKE_REMINDER, "Z_PK": 1}
-        args = SimpleNamespace(
-            id=1, json=True, title=None, list="Projects", list_id=None,
-            notes=None, priority=None, due=None, url=None, recurrence=None,
-            alarm=None, private=True, private_metadata=False, tags=None,
-            grocery=False, section="Launch", section_id=None, new_section=None,
-            subtask=None, image=None, flagged=None, urgent=None,
-            early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _move_args(list="Projects", private=True, section="Launch")
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
             mock.patch.object(self.remctl, "q_reminder", return_value=reminder),
@@ -8281,15 +7700,7 @@ class CliTests(unittest.TestCase):
         )
 
     def test_cmd_edit_rejects_list_name_and_list_id_together_before_bridge(self):
-        args = SimpleNamespace(
-            id=1, json=True, title=None, list="Projects", list_id=9,
-            notes=None, priority=None, due=None, url=None, recurrence=None,
-            alarm=None, private=False, private_metadata=False, tags=None,
-            grocery=False, section=None, section_id=None, new_section=None,
-            subtask=None, image=None, flagged=None, urgent=None,
-            early_reminder=None, location_title=None, latitude=None,
-            longitude=None, radius=100, proximity="arriving", address=None,
-        )
+        args = _move_args(list="Projects", list_id=9)
         with (
             mock.patch.object(self.remctl, "open_db", return_value=object()),
             mock.patch.object(self.remctl, "q_reminder", return_value=self._FAKE_REMINDER),
@@ -10649,17 +10060,6 @@ class CliTests(unittest.TestCase):
         )
 
     def test_q_reminders_manual_order_expands_query_and_applies_stored_order(self):
-        class Result:
-            def __init__(self, *, one=None, rows=None):
-                self.one = one
-                self.rows = rows or []
-
-            def fetchone(self):
-                return self.one
-
-            def fetchall(self):
-                return self.rows
-
         class FakeDB:
             def __init__(self):
                 self.reminder_query_params = None
@@ -10703,17 +10103,6 @@ class CliTests(unittest.TestCase):
             self.assertEqual(len(self.remctl.q_reminders_for_lists(db, [7], manual_order=True)), 501)
 
     def test_q_reminders_sorts_before_limit_when_unknown_rows_precede_positioned_row(self):
-        class Result:
-            def __init__(self, *, one=None, rows=None):
-                self.one = one
-                self.rows = rows or []
-
-            def fetchone(self):
-                return self.one
-
-            def fetchall(self):
-                return self.rows
-
         class FakeDB:
             def execute(self, query, params=()):
                 if "ZREMINDERIDSMERGEABLEORDERING_V2_JSON" in query:
@@ -10739,17 +10128,6 @@ class CliTests(unittest.TestCase):
         self.assertEqual([row["ZTITLE"] for row in rows], ["Positioned", "Unknown A"])
 
     def test_q_reminders_for_lists_applies_each_child_list_order(self):
-        class Result:
-            def __init__(self, *, one=None, rows=None):
-                self.one = one
-                self.rows = rows or []
-
-            def fetchone(self):
-                return self.one
-
-            def fetchall(self):
-                return self.rows
-
         class FakeDB:
             def execute(self, query, params=()):
                 if "ZREMINDERIDSMERGEABLEORDERING_V2_JSON" in query:
@@ -10779,17 +10157,6 @@ class CliTests(unittest.TestCase):
         )
 
     def test_q_reminders_for_lists_sorts_all_children_before_global_limit(self):
-        class Result:
-            def __init__(self, *, one=None, rows=None):
-                self.one = one
-                self.rows = rows or []
-
-            def fetchone(self):
-                return self.one
-
-            def fetchall(self):
-                return self.rows
-
         class FakeDB:
             def execute(self, query, params=()):
                 if "ZREMINDERIDSMERGEABLEORDERING_V2_JSON" in query:
@@ -11432,38 +10799,8 @@ class CliTests(unittest.TestCase):
 
     def test_smart_list_edit_match_with_tags_updates_filter_payload(self):
         db = self._smart_list_db()
-        args = SimpleNamespace(
-            name="High Priority",
-            smart_list_id=None,
-            private=True,
-            match="any",
-            flagged=False,
-            priority=None,
-            tags="work,home",
-            tag_match="any",
-            any_tag=False,
-            untagged=False,
-            date=None,
-            date_today_include_past_due=False,
-            date_on=None,
-            date_before=None,
-            date_after=None,
-            date_range=None,
-            date_relative=None,
-            time=None,
-            include_list=None,
-            exclude_list=None,
-            include_list_id=None,
-            exclude_list_id=None,
-            list_match=None,
-            vehicle=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100.0,
-            proximity="enter",
-            filter_json=None,
-            json=True,
+        args = _smart_list_edit_args(
+            name="High Priority", match="any", tags="work,home", tag_match="any",
         )
         try:
             with (
@@ -11490,39 +10827,7 @@ class CliTests(unittest.TestCase):
 
     def test_smart_list_edit_match_only_reports_clear_error(self):
         db = self._smart_list_db()
-        args = SimpleNamespace(
-            name="High Priority",
-            smart_list_id=None,
-            private=True,
-            match="any",
-            flagged=False,
-            priority=None,
-            tags=None,
-            tag_match=None,
-            any_tag=False,
-            untagged=False,
-            date=None,
-            date_today_include_past_due=False,
-            date_on=None,
-            date_before=None,
-            date_after=None,
-            date_range=None,
-            date_relative=None,
-            time=None,
-            include_list=None,
-            exclude_list=None,
-            include_list_id=None,
-            exclude_list_id=None,
-            list_match=None,
-            vehicle=None,
-            location_title=None,
-            latitude=None,
-            longitude=None,
-            radius=100.0,
-            proximity="enter",
-            filter_json=None,
-            json=True,
-        )
+        args = _smart_list_edit_args(name="High Priority", match="any", tag_match=None)
         try:
             with (
                 mock.patch.object(self.remctl, "private_available", return_value=True),
@@ -11769,6 +11074,17 @@ ATTACHMENT_JSON_KEYS = {
 }
 
 
+def _png_chunk(tag, data):
+    import binascii
+
+    body = tag + data
+    return (
+        struct.pack(">I", len(data))
+        + body
+        + struct.pack(">I", binascii.crc32(body) & 0xFFFFFFFF)
+    )
+
+
 def _tiny_png_bytes(width=4, height=2):
     """Deterministic truecolor PNG without Pillow: solid red / solid blue rows."""
     import zlib
@@ -11783,22 +11099,12 @@ def _tiny_png_bytes(width=4, height=2):
             bytes((r, g, b)) for (r, g, b) in rows[y % len(rows)]
         )
 
-    def chunk(tag, data):
-        import binascii
-
-        body = tag + data
-        return (
-            struct.pack(">I", len(data))
-            + body
-            + struct.pack(">I", binascii.crc32(body) & 0xFFFFFFFF)
-        )
-
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", ihdr)
-        + chunk(b"IDAT", zlib.compress(raw))
-        + chunk(b"IEND", b"")
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(raw))
+        + _png_chunk(b"IEND", b"")
     )
 
 
@@ -11816,22 +11122,12 @@ def _tiny_rgba_png_bytes(width=4, height=2):
             bytes((r, g, b, a)) for (r, g, b, a) in rows[y % len(rows)]
         )
 
-    def chunk(tag, data):
-        import binascii
-
-        body = tag + data
-        return (
-            struct.pack(">I", len(data))
-            + body
-            + struct.pack(">I", binascii.crc32(body) & 0xFFFFFFFF)
-        )
-
     ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", ihdr)
-        + chunk(b"IDAT", zlib.compress(raw))
-        + chunk(b"IEND", b"")
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"IDAT", zlib.compress(raw))
+        + _png_chunk(b"IEND", b"")
     )
 
 
@@ -12924,18 +12220,6 @@ class InlineImageTests(unittest.TestCase):
     # ── 9. Batch attachment loading (no N+1) ────────────────────────────
 
     def _counting_db(self, db):
-        class CountingConnection:
-            def __init__(self, inner):
-                self._inner = inner
-                self.queries = []
-
-            def execute(self, sql, *args, **kwargs):
-                self.queries.append(sql)
-                return self._inner.execute(sql, *args, **kwargs)
-
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
-
         return CountingConnection(db)
 
     def test_show_json_uses_constant_attachment_queries(self):
@@ -13834,18 +13118,6 @@ class TrailingBadgeTests(unittest.TestCase):
                 f"({pk} + 1000, NULL, NULL, NULL, NULL, NULL, 'https://example.com/{pk}', {pk}, NULL, NULL, 0)"
             )
         rows = [self._reminder_row(pk=pk) for pk in pks]
-
-        class CountingConnection:
-            def __init__(self, inner):
-                self._inner = inner
-                self.queries = []
-
-            def execute(self, sql, *args, **kwargs):
-                self.queries.append(sql)
-                return self._inner.execute(sql, *args, **kwargs)
-
-            def __getattr__(self, name):
-                return getattr(self._inner, name)
 
         counting = CountingConnection(db)
         try:
