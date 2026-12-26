@@ -1,5 +1,5 @@
 import React, {useEffect, useRef, useState} from "react";
-import {Bell, Check, Download, File, Hash, Image, Plus, Radio, RefreshCw, SlidersHorizontal, X} from "lucide-react";
+import {Download, File, SlidersHorizontal, X} from "lucide-react";
 import {app, call, extensions, RecordData as D} from "./bridge";
 import {useNearViewport} from "./rich-content";
 import {Select, DateField} from "./pickers";
@@ -75,18 +75,5 @@ export function SmartListEditor({item,lists,symbols,busy,save}:any) {
     {error&&<p role="alert" className="inline-error">{error}</p>}
     {preview&&<div className="filter-preview"><strong>{preview.total} matching reminders</strong>{preview.items.slice(0,5).map((i:D)=><div key={i.id}><span>{i.title}</span><small>{i.list}</small></div>)}</div>}
     <div className="editor-actions"><button disabled={loading||busy} onClick={previewFilter}>{loading?"Checking…":"Preview matches"}</button><button className="primary" disabled={busy||loading} onClick={submit}>{item?"Save smart list":"Create smart list"}</button></div>
-  </div>;
-}
-
-export function EventActivity({listId,item,onWatch}:any) {
-  const [data,setData]=useState<D|null>(null),[error,setError]=useState("");
-  const [event,setEvent]=useState("reminder.completed"),[instruction,setInstruction]=useState("Summarize the change in one sentence.");
-  const load=()=>call("event_activity").then(value=>{setData(value);setError("");}).catch(e=>setError(e.message));
-  useEffect(()=>{load();const timer=setInterval(load,10000);return()=>clearInterval(timer);},[]);
-  return <div className="event-activity"><div className="activity-heading"><Radio size={24}/><div><h2>Stay in the loop</h2><p>Connect reminder changes to ChatGPT.</p></div><button aria-label="Refresh event activity" onClick={load}><RefreshCw size={16}/></button></div>
-    <div className="watch-composer"><label>When<Select aria-label="Event to monitor" value={event} onChange={e=>setEvent(e.target.value)}>{(data?.events||[]).map((e:D)=><option value={e.name} key={e.name}>{e.name.replace("reminder.","Reminder ").replace("list.","List ")}</option>)}</Select></label><label>Then<textarea aria-label="Event response instructions" value={instruction} onChange={e=>setInstruction(e.target.value)} rows={2}/></label><p className="field-note">{item?item.title:listId?"Current list":"All lists"} · Requires a host with MCP Events and this Mac running RemCTL.</p><button className="primary" disabled={!instruction.trim()||!data?.events?.length} onClick={()=>onWatch(`Subscribe to RemCTL's ${event} MCP event with arguments ${JSON.stringify(event==="list.updated"?(item?.listId||listId?{list_ids:[item?.listId||listId]}:{}):item?{reminder_ids:[item.id]}:listId?{list_ids:[listId]}:{})}. When an event arrives: ${instruction.trim()} Use the native MCP Events subscription. Do not create a polling automation. Report whether the host accepts the subscription.`)}>Set up in ChatGPT <Bell size={14}/></button></div>
-    {error&&<p role="alert" className="inline-error">{error}</p>}
-    <div className="activity-section"><h3>Subscriptions <small>{data?.subscriptions?.length||0}</small></h3>{data?.subscriptions?.length?data.subscriptions.map((s:D)=><div className="subscription-row" key={s.id}><span className={s.active?"live-dot":"paused-dot"}/><div><strong>{s.name}</strong><small>{s.destination} · {s.pending} pending</small>{s.lastError&&<small className="inline-error">{s.lastError}</small>}</div><span>{s.active?"Active":"Paused"}</span></div>):<p className="field-note">No active subscriptions. Set one up in a host that supports MCP Events.</p>}</div>
-    <div className="activity-section"><h3>Recent deliveries</h3>{data?.recent?.length?data.recent.map((e:D)=><div className="delivery-row" key={e.eventId}><div><strong>{e.data.title}</strong><small>{e.name} · {new Date(e.timestamp).toLocaleTimeString()}</small></div><span className={e.delivery==="delivered"?"delivery-success":""}>{e.delivery}</span></div>):<p className="field-note">Delivered events will appear here.</p>}{data?.worker_error&&<p role="alert" className="inline-error">The last observation failed. No changes were inferred from an incomplete read.</p>}</div>
   </div>;
 }

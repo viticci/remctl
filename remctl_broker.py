@@ -2835,14 +2835,6 @@ def _validate_request(request: dict[str, Any]) -> str:
     return operation
 
 
-def _client_disconnected(connection: socket.socket) -> bool:
-    try:
-        readable, _, _ = select.select([connection], [], [], 0)
-        return bool(readable) and connection.recv(1, socket.MSG_PEEK) == b""
-    except (OSError, ValueError):
-        return True
-
-
 def _reject_pipelined_request(connection: socket.socket) -> None:
     """Reject bytes after the one allowed frame before any operation dispatches."""
 
@@ -2853,8 +2845,6 @@ def _reject_pipelined_request(connection: socket.socket) -> None:
                 "only one request frame is allowed per connection",
                 code="invalid_frame",
             )
-    except _ServerError:
-        raise
     except (OSError, ValueError) as exc:
         raise _ServerError("could not validate request framing", code="invalid_frame") from exc
 
@@ -2936,8 +2926,6 @@ def _reject_or_cancel_before_dispatch(connection: socket.socket) -> None:
                 "only one pre-dispatch signal control is allowed",
                 code="invalid_signal_control",
             )
-    except _ServerError:
-        raise
     except (OSError, ValueError) as exc:
         raise _ServerError(
             "could not validate pre-dispatch signal framing",

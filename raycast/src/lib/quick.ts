@@ -1,15 +1,9 @@
 import { getPreferenceValues } from "@raycast/api";
 import { addArgs, type ReminderFields } from "./argv";
+import { fold } from "./fold";
 import { remctl } from "./remctl";
 import { cachedSnapshot, mutate, refreshMenuBar } from "./store";
 import type { Priority } from "./types";
-
-const fold = (text: string) =>
-  text
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, "")
-    .toLowerCase();
 
 /**
  * Quick-add syntax: `#tag` adds a tag, `!`, `!!`, `!!!` (or !low, !med, !high)

@@ -1086,22 +1086,6 @@ button.tag:hover { text-decoration: underline; text-underline-offset: 2px; }
 .filter-preview { padding-top: 12px; border-top: .5px solid var(--line-2); font-size: 13px; }
 .filter-preview > div { display: flex; justify-content: space-between; gap: 12px; margin-top: 8px; }
 .filter-preview small { font-size: 11.5px; color: var(--text-3); }
-.activity-heading { display: flex; align-items: center; gap: 12px; }
-.activity-heading > svg { color: var(--accent-ink); }
-.activity-heading > div { flex: 1; }
-.activity-heading p { margin-top: 4px; font-size: 12px; color: var(--text-2); }
-.watch-composer { display: grid; gap: 12px; padding: 14px; border-radius: 14px; background: var(--surface-card); box-shadow: var(--shadow-card); }
-.watch-composer label { display: grid; gap: 6px; font-size: 12px; color: var(--text-2); }
-.watch-composer select, .watch-composer textarea { width: 100%; font-size: 13px; line-height: 1.5; }
-.watch-composer button { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 9px; font-size: 13px; }
-.activity-section h3 { display: flex; gap: 8px; margin: 0 0 10px; font-size: 13px; font-weight: 600; }
-.activity-section small { font-size: 11.5px; font-weight: 400; color: var(--text-3); }
-.subscription-row, .delivery-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: .5px solid var(--line-2); font-size: 12.5px; }
-.subscription-row > div, .delivery-row > div { flex: 1; min-width: 0; display: grid; gap: 4px; }
-.subscription-row strong, .delivery-row strong { overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
-.live-dot, .paused-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); }
-.paused-dot { background: var(--text-3); }
-.delivery-success { color: var(--green-ink); }
 .watch-review > .primary { height: 36px; }
 
 .attachment-gallery { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 8px 0 14px; }

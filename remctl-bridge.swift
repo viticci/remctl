@@ -884,7 +884,6 @@ do {
     fail("Invalid JSON: \(error.localizedDescription)")
 }
 
-// Check if "due" was explicitly set to null in the raw JSON
 let dueExplicitlyNull: Bool = {
     guard let obj = try? JSONSerialization.jsonObject(with: inputData) as? [String: Any] else { return false }
     return obj.keys.contains("due") && obj["due"] is NSNull

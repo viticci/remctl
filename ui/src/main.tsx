@@ -40,11 +40,8 @@ import {
   Copy,
   Pin,
   SlidersHorizontal,
-  FileText,
   CheckCircle2,
   AlertCircle,
-  Bell,
-  Radio,
   Info,
   PanelLeft,
 } from "lucide-react";

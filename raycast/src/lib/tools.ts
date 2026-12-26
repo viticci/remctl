@@ -1,8 +1,9 @@
 import { Action, type Tool } from "@raycast/api";
 import { describeRecurrence, shownDate, toRemctlDue } from "./dates";
+import { fold } from "./fold";
 import { errorFrom, RemctlError, runRemctl } from "./remctl";
-import { cachedSnapshot, fetchSnapshot, refreshMenuBar } from "./store";
-import type { Reminder, ReminderList, Snapshot } from "./types";
+import { cachedSnapshot, refreshMenuBar } from "./store";
+import type { Reminder, ReminderList } from "./types";
 
 type Confirmation = Awaited<ReturnType<Tool.Confirmation<unknown>>>;
 type Info = { name: string; value?: string }[];
@@ -48,16 +49,7 @@ export function compact(reminder: Reminder) {
 }
 
 /** Fresh data for the AI: never answer from a stale cache. */
-export async function freshSnapshot(): Promise<Snapshot> {
-  return fetchSnapshot();
-}
-
-const fold = (text: string) =>
-  text
-    .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, "")
-    .toLowerCase();
+export { fetchSnapshot as freshSnapshot } from "./store";
 
 /** Resolve a list the way RemCTL does: exact, case-insensitive, then ignoring emoji and punctuation. */
 export function findList(lists: ReminderList[], target: { list?: string; listId?: number }) {

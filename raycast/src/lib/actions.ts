@@ -2,7 +2,7 @@ import { Alert, Color, confirmAlert, Icon, showToast, Toast } from "@raycast/api
 import { editArgs, opt, type ReminderFields } from "./argv";
 import { dueLabel, toRemctlDue } from "./dates";
 import { PRIORITY_TITLES } from "./format";
-import { remctl, RemctlError } from "./remctl";
+import { remctl } from "./remctl";
 import { mutate, type Patch } from "./store";
 import type { Priority, Reminder, ReminderList } from "./types";
 
@@ -193,9 +193,4 @@ export function addSubtasks(parent: Reminder, titles: string[]) {
         patchOne(parent.id, { subtaskCount: parent.subtaskCount + titles.length }),
       ),
   );
-}
-
-export function errorMessage(error: unknown) {
-  if (error instanceof RemctlError) return error.message;
-  return error instanceof Error ? error.message : String(error);
 }

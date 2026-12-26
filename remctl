@@ -3860,6 +3860,28 @@ def bridge_error_payload(status, message, stderr=""):
     }
 
 
+def helper_call_result(proc, name):
+    """A finished helper process and the JSON object it printed, or an error in its place."""
+    payload = None
+    if proc.stdout:
+        try:
+            payload = json.loads(proc.stdout)
+        except json.JSONDecodeError:
+            payload = None
+    if not isinstance(payload, dict):
+        detail = (proc.stderr or proc.stdout or "").strip()
+        payload = {
+            "status": "error",
+            "message": detail or f"{name} exited {proc.returncode} with no JSON output.",
+        }
+    return {
+        "returncode": proc.returncode,
+        "stdout": proc.stdout,
+        "stderr": proc.stderr,
+        "payload": payload,
+    }
+
+
 @lru_cache(maxsize=1)
 def account_providers():
     """Resolve account providers by stable ID inside the signed host, once per command."""
@@ -3903,24 +3925,7 @@ def bridge_call_result(data, timeout=30):
     except OSError as exc:
         return bridge_error_payload("exec_error", f"could not run remctl-bridge: {exc}", str(exc))
 
-    payload = None
-    if proc.stdout:
-        try:
-            payload = json.loads(proc.stdout)
-        except json.JSONDecodeError:
-            payload = None
-    if not isinstance(payload, dict):
-        detail = (proc.stderr or proc.stdout or "").strip()
-        payload = {
-            "status": "error",
-            "message": detail or f"remctl-bridge exited {proc.returncode} with no JSON output.",
-        }
-    return {
-        "returncode": proc.returncode,
-        "stdout": proc.stdout,
-        "stderr": proc.stderr,
-        "payload": payload,
-    }
+    return helper_call_result(proc, "remctl-bridge")
 
 def bridge_call(data):
     """Call remctl-bridge with JSON data. Returns parsed JSON response."""
@@ -4330,13 +4335,7 @@ def remindd_running():
     return proc.returncode == 0
 
 
-def private_error_payload(status, message, stderr=""):
-    return {
-        "returncode": -1,
-        "stdout": "",
-        "stderr": stderr,
-        "payload": {"status": status, "message": message},
-    }
+private_error_payload = bridge_error_payload
 
 
 def private_call_result(data, timeout=30):
@@ -4362,32 +4361,12 @@ def private_call_result(data, timeout=30):
     except OSError as exc:
         return private_error_payload("exec_error", f"could not run private helper: {exc}", str(exc))
 
-    payload = None
-    if proc.stdout:
-        try:
-            payload = json.loads(proc.stdout)
-        except json.JSONDecodeError:
-            payload = None
-    if not isinstance(payload, dict):
-        detail = (proc.stderr or proc.stdout or "").strip()
-        payload = {
-            "status": "error",
-            "message": detail or f"private helper exited {proc.returncode} with no JSON output.",
-        }
-    return {
-        "returncode": proc.returncode,
-        "stdout": proc.stdout,
-        "stderr": proc.stderr,
-        "payload": payload,
-    }
+    return helper_call_result(proc, "private helper")
 
 
 def private_call(data):
     """Call remctl-private with JSON data. Returns parsed JSON response."""
-    result = private_call_result(data)
-    if result and isinstance(result.get("payload"), dict):
-        return result["payload"]
-    return {"status": "error", "message": "private helper failed"}
+    return private_call_result(data)["payload"]
 
 
 def private_helper_error_is_transient(result):
@@ -6176,27 +6155,8 @@ def private_changes_from_args(a):
     return any([
         getattr(a, "url", None),
         getattr(a, "tags", None),
-        getattr(a, "set_tags", None) is not None,
-        getattr(a, "clear_tags", False),
-        getattr(a, "remove_tag", None),
-        getattr(a, "grocery", False),
-        getattr(a, "section", None),
-        getattr(a, "section_id", None),
-        getattr(a, "new_section", None),
-        smart_list_section_targeted(a),
-        board_private_args(a),
-        getattr(a, "subtask", None),
-        getattr(a, "image", None),
         getattr(a, "flag", False),
-        getattr(a, "flagged", None) is not None,
-        getattr(a, "urgent", None) is not None,
-        getattr(a, "early_reminder", None) is not None,
-        getattr(a, "location_title", None),
-        getattr(a, "latitude", None) is not None,
-        getattr(a, "longitude", None) is not None,
-        getattr(a, "location_address", None) is not None,
-        getattr(a, "assign", None),
-        getattr(a, "unassign", False),
+        private_only_changes_from_args(a),
     ])
 
 
@@ -7750,11 +7710,6 @@ def as_date_assign(dt, target="due date of r"):
     the given target (e.g., `due date of r`). Preferred over the old
     `date "..."` string literal pattern, which was locale-dependent."""
     return applescript_date_var(dt, "_rdt") + f"\nset {target} to _rdt"
-
-# Kept for backwards compatibility with a handful of callers that still
-# embed date literals. Prefer as_date_assign for new code.
-def as_date(dt):
-    return dt.strftime("%A, %B %d, %Y at %I:%M:%S %p")
 
 # ── Date Parser ──────────────────────────────────────────────────────────────
 
@@ -11578,22 +11533,30 @@ def cmd_search(a):
         if next_offset is not None:
             print(f"Next page: --offset {next_offset}")
 
+def print_json_or_table(a, db, items):
+    """Print reminders as JSON or a table when asked to, and return None.
+    For plain text, return the subtask counts, tags, and badges each line needs."""
+    if getattr(a, 'format', None) == 'table' and not a.json:
+        print_reminder_table(items, db, args=a)
+        return None
+    pks = [i["Z_PK"] for i in items]
+    sc, ht = preload_extras(db, pks)
+    if a.json:
+        att = preload_attachments(db, pks)
+        print(json.dumps([to_dict(i, db, _sc=sc, _ht=ht, _att=att) for i in items], indent=2))
+        return None
+    return sc, ht, preload_indicators(db, pks)
+
 def cmd_today(a):
     if eventkit_read_requested(a):
         cmd_today_eventkit(a)
         return
     db = open_db()
     items = q_due_today(db, include_overdue=not a.no_overdue)
-    pks = [i["Z_PK"] for i in items]
-    sc, ht = preload_extras(db, pks)
-    att = preload_attachments(db, pks)
-    ind = preload_indicators(db, pks)
-    if a.json:
-        print(json.dumps([to_dict(i, db, _sc=sc, _ht=ht, _att=att) for i in items], indent=2))
+    plain = print_json_or_table(a, db, items)
+    if plain is None:
         return
-    if getattr(a, 'format', None) == 'table':
-        print_reminder_table(items, db, args=a)
-        return
+    sc, ht, ind = plain
     if not items:
         print(f"Nothing due today ({datetime.now().strftime('%Y-%m-%d')})")
         return
@@ -11616,16 +11579,10 @@ def cmd_today(a):
 def cmd_flagged(a):
     db = open_db()
     items = q_flagged(db)
-    pks = [i["Z_PK"] for i in items]
-    sc, ht = preload_extras(db, pks)
-    att = preload_attachments(db, pks)
-    ind = preload_indicators(db, pks)
-    if a.json:
-        print(json.dumps([to_dict(i, db, _sc=sc, _ht=ht, _att=att) for i in items], indent=2))
+    plain = print_json_or_table(a, db, items)
+    if plain is None:
         return
-    if getattr(a, 'format', None) == 'table':
-        print_reminder_table(items, db, args=a)
-        return
+    sc, ht, ind = plain
     if not items:
         print("No flagged reminders")
         return
@@ -11638,16 +11595,10 @@ def cmd_flagged(a):
 def cmd_urgent(a):
     db = open_db()
     items = q_urgent(db)
-    pks = [i["Z_PK"] for i in items]
-    sc, ht = preload_extras(db, pks)
-    att = preload_attachments(db, pks)
-    ind = preload_indicators(db, pks)
-    if a.json:
-        print(json.dumps([to_dict(i, db, _sc=sc, _ht=ht, _att=att) for i in items], indent=2))
+    plain = print_json_or_table(a, db, items)
+    if plain is None:
         return
-    if getattr(a, 'format', None) == 'table':
-        print_reminder_table(items, db, args=a)
-        return
+    sc, ht, ind = plain
     if not items:
         print("No urgent reminders")
         return
@@ -12136,16 +12087,10 @@ def cmd_upcoming(a):
         return
     db = open_db()
     items = q_upcoming(db, days=days)
-    pks = [i["Z_PK"] for i in items]
-    sc, ht = preload_extras(db, pks)
-    att = preload_attachments(db, pks)
-    ind = preload_indicators(db, pks)
-    if a.json:
-        print(json.dumps([to_dict(i, db, _sc=sc, _ht=ht, _att=att) for i in items], indent=2))
+    plain = print_json_or_table(a, db, items)
+    if plain is None:
         return
-    if getattr(a, 'format', None) == 'table':
-        print_reminder_table(items, db, args=a)
-        return
+    sc, ht, ind = plain
     if not items:
         print(f"Nothing due in the next {days} days")
         return
@@ -12172,16 +12117,10 @@ def cmd_upcoming(a):
 def cmd_overdue(a):
     db = open_db()
     items = q_overdue(db)
-    pks = [i["Z_PK"] for i in items]
-    sc, ht = preload_extras(db, pks)
-    att = preload_attachments(db, pks)
-    ind = preload_indicators(db, pks)
-    if a.json:
-        print(json.dumps([to_dict(i, db, _sc=sc, _ht=ht, _att=att) for i in items], indent=2))
+    plain = print_json_or_table(a, db, items)
+    if plain is None:
         return
-    if getattr(a, 'format', None) == 'table':
-        print_reminder_table(items, db, args=a)
-        return
+    sc, ht, ind = plain
     if not items:
         print("No overdue reminders")
         return
@@ -12860,6 +12799,32 @@ def add_smart_list_filter_arguments(parser, *, match_default="all", tag_match_de
 
 ZSH_COMPLETION = '''#compdef remctl
 _remctl() {
+    local -a smart_list_options=(
+        '--color[Smart-list color name or #RRGGBB]:color:'
+        '--symbol[Official Reminders list symbol]:symbol:'
+        '--emoji[Private Reminders emoji badge]:emoji:'
+        '--flagged[Filter to flagged reminders]'
+        '--priority[Priority filter]:priority:(high medium low none)'
+        '--match[Match all or any filters]:match:(all any)'
+        '--tags[Selected tag filter, comma-separated; # prefix optional]:tags:'
+        '--tag-match[Selected tag matching mode]:match:(all any)'
+        '--any-tag[Filter to reminders with any tag]'
+        '--date[Date filter]:date:(any today)'
+        '--date-on[On date]:date:'
+        '--date-before[Before date]:date:'
+        '--date-after[After date]:date:'
+        '--date-range[Date range START,END]:range:'
+        '--time[Time filter]:time:(morning afternoon evening night)'
+        '--include-list[Include one list]:list:'
+        '--include-list-id[Include numeric list ID]:id:'
+        '--vehicle[Vehicle filter]:vehicle:(connected)'
+        '--location-title[Location title]:title:'
+        '--latitude[Latitude]:latitude:'
+        '--longitude[Longitude]:longitude:'
+        '--radius[Radius meters]:radius:'
+        '--proximity[Location proximity]:proximity:(enter leave arriving leaving)'
+        '--filter-json[Raw official filter JSON or @path]:json:'
+    )
     local -a commands=(
         'lists:List all iCloud reminder lists'
         'groups:List Reminders list groups'
@@ -13220,30 +13185,7 @@ _remctl() {
         smart-list-create)
             _arguments \
                 '--private[Use private ReminderKit smart-list creation]' \
-                '--color[Smart-list color name or #RRGGBB]:color:' \
-                '--symbol[Official Reminders list symbol]:symbol:' \
-                '--emoji[Private Reminders emoji badge]:emoji:' \
-                '--flagged[Filter to flagged reminders]' \
-                '--priority[Priority filter]:priority:(high medium low none)' \
-                '--match[Match all or any filters]:match:(all any)' \
-                '--tags[Selected tag filter, comma-separated; # prefix optional]:tags:' \
-                '--tag-match[Selected tag matching mode]:match:(all any)' \
-                '--any-tag[Filter to reminders with any tag]' \
-                '--date[Date filter]:date:(any today)' \
-                '--date-on[On date]:date:' \
-                '--date-before[Before date]:date:' \
-                '--date-after[After date]:date:' \
-                '--date-range[Date range START,END]:range:' \
-                '--time[Time filter]:time:(morning afternoon evening night)' \
-                '--include-list[Include one list]:list:' \
-                '--include-list-id[Include numeric list ID]:id:' \
-                '--vehicle[Vehicle filter]:vehicle:(connected)' \
-                '--location-title[Location title]:title:' \
-                '--latitude[Latitude]:latitude:' \
-                '--longitude[Longitude]:longitude:' \
-                '--radius[Radius meters]:radius:' \
-                '--proximity[Location proximity]:proximity:(enter leave arriving leaving)' \
-                '--filter-json[Raw official filter JSON or @path]:json:' \
+                "${smart_list_options[@]}" \
                 '--json[JSON output]'
             return
             ;;
@@ -13251,30 +13193,7 @@ _remctl() {
             _arguments \
                 '--private[Use private ReminderKit smart-list editing]' \
                 '--smart-list-id[Edit by numeric smart-list ID]:id:' \
-                '--color[Smart-list color name or #RRGGBB]:color:' \
-                '--symbol[Official Reminders list symbol]:symbol:' \
-                '--emoji[Private Reminders emoji badge]:emoji:' \
-                '--flagged[Filter to flagged reminders]' \
-                '--priority[Priority filter]:priority:(high medium low none)' \
-                '--match[Match all or any filters]:match:(all any)' \
-                '--tags[Selected tag filter, comma-separated; # prefix optional]:tags:' \
-                '--tag-match[Selected tag matching mode]:match:(all any)' \
-                '--any-tag[Filter to reminders with any tag]' \
-                '--date[Date filter]:date:(any today)' \
-                '--date-on[On date]:date:' \
-                '--date-before[Before date]:date:' \
-                '--date-after[After date]:date:' \
-                '--date-range[Date range START,END]:range:' \
-                '--time[Time filter]:time:(morning afternoon evening night)' \
-                '--include-list[Include one list]:list:' \
-                '--include-list-id[Include numeric list ID]:id:' \
-                '--vehicle[Vehicle filter]:vehicle:(connected)' \
-                '--location-title[Location title]:title:' \
-                '--latitude[Latitude]:latitude:' \
-                '--longitude[Longitude]:longitude:' \
-                '--radius[Radius meters]:radius:' \
-                '--proximity[Location proximity]:proximity:(enter leave arriving leaving)' \
-                '--filter-json[Raw official filter JSON or @path]:json:' \
+                "${smart_list_options[@]}" \
                 '--json[JSON output]'
             return
             ;;
@@ -16731,7 +16650,6 @@ def main():
     if a.image_width is not None and a.image_width < 1:
         a.image_width = None
 
-    # Set up color
     if a.no_color or os.environ.get("NO_COLOR") or not stdout_is_interactive():
         C.enabled = False
 

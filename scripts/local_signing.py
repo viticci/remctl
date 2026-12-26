@@ -136,19 +136,16 @@ def _identity(directory: Path) -> dict[str, str]:
         run("/usr/bin/openssl", "pkcs12", "-export", "-inkey", str(key), "-in", str(certificate),
             "-out", str(archive), "-passout", "pass:" + password)
         der = run("/usr/bin/openssl", "x509", "-in", str(certificate), "-outform", "DER")
+        # A failure from here on leaves its files in place for diagnosis, rather than silently issuing a new key later.
         run("/usr/bin/security", "create-keychain", "-p", password, str(keychain))
-        try:
-            run("/usr/bin/security", "unlock-keychain", "-p", password, str(keychain))
-            run("/usr/bin/security", "import", str(archive), "-k", str(keychain), "-P", password, "-T", "/usr/bin/codesign")
-            value = {"identity": hashlib.sha1(der).hexdigest().upper(), "keychain": str(keychain)}
-            for path, data in ((password_file, password), (marker, json.dumps(value) + "\n")):
-                with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
-                    handle.write(data)
-            if run("/usr/bin/security", "list-keychains", "-d", "user") != search_list:
-                raise RuntimeError("Creating the isolated keychain unexpectedly changed the search list")
-        except BaseException:
-            # Preserve incomplete state for diagnosis rather than silently issuing a new key.
-            raise
+        run("/usr/bin/security", "unlock-keychain", "-p", password, str(keychain))
+        run("/usr/bin/security", "import", str(archive), "-k", str(keychain), "-P", password, "-T", "/usr/bin/codesign")
+        value = {"identity": hashlib.sha1(der).hexdigest().upper(), "keychain": str(keychain)}
+        for path, data in ((password_file, password), (marker, json.dumps(value) + "\n")):
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as handle:
+                handle.write(data)
+        if run("/usr/bin/security", "list-keychains", "-d", "user") != search_list:
+            raise RuntimeError("Creating the isolated keychain unexpectedly changed the search list")
     return value
 
 

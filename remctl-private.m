@@ -291,6 +291,16 @@ static void failException(NSString *prefix, NSException *exception) {
     fail([NSString stringWithFormat:@"%@: %@", prefix ?: @"Objective-C exception", reason]);
 }
 
+static void addSignatureEncoding(NSMutableDictionary *result, NSMethodSignature *signature) {
+    if (signature) {
+        NSMutableString *encoding = [NSMutableString stringWithUTF8String:signature.methodReturnType];
+        for (NSUInteger index = 0; index < signature.numberOfArguments; index++) {
+            [encoding appendFormat:@"%s", [signature getArgumentTypeAtIndex:index]];
+        }
+        result[@"encoding"] = encoding;
+    }
+}
+
 static NSDictionary *selectorCapability(id target, SEL selector) {
     BOOL responds = target && [target respondsToSelector:selector];
     NSMutableDictionary *result = [NSMutableDictionary dictionaryWithDictionary:@{
@@ -298,14 +308,7 @@ static NSDictionary *selectorCapability(id target, SEL selector) {
         @"available": @(responds),
     }];
     if (responds) {
-        NSMethodSignature *signature = [target methodSignatureForSelector:selector];
-        if (signature) {
-            NSMutableString *encoding = [NSMutableString stringWithUTF8String:signature.methodReturnType];
-            for (NSUInteger index = 0; index < signature.numberOfArguments; index++) {
-                [encoding appendFormat:@"%s", [signature getArgumentTypeAtIndex:index]];
-            }
-            result[@"encoding"] = encoding;
-        }
+        addSignatureEncoding(result, [target methodSignatureForSelector:selector]);
     }
     return result;
 }
@@ -319,14 +322,7 @@ static NSDictionary *instanceSelectorCapability(NSString *className, SEL selecto
         @"available": @(responds),
     }];
     if (responds) {
-        NSMethodSignature *signature = [cls instanceMethodSignatureForSelector:selector];
-        if (signature) {
-            NSMutableString *encoding = [NSMutableString stringWithUTF8String:signature.methodReturnType];
-            for (NSUInteger index = 0; index < signature.numberOfArguments; index++) {
-                [encoding appendFormat:@"%s", [signature getArgumentTypeAtIndex:index]];
-            }
-            result[@"encoding"] = encoding;
-        }
+        addSignatureEncoding(result, [cls instanceMethodSignatureForSelector:selector]);
     }
     return result;
 }

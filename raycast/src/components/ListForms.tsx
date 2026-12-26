@@ -10,6 +10,15 @@ import { mutate, useSnapshot } from "../lib/store";
 import type { ReminderList, SmartList } from "../lib/types";
 
 const dot = (hex: string) => ({ source: Icon.CircleFilled, tintColor: hex });
+const colorItems = () =>
+  LIST_COLORS.map((color) => (
+    <Form.Dropdown.Item
+      key={color.name}
+      value={color.name}
+      title={color.name[0].toUpperCase() + color.name.slice(1)}
+      icon={dot(color.hex)}
+    />
+  ));
 
 type ListValues = { name: string; color: string; badge: string; emoji: string; groceries: boolean; group: string };
 
@@ -119,14 +128,7 @@ export function ListForm({ list }: { list?: ReminderList }) {
               icon={dot(list.color?.hex ?? "#888888")}
             />
           ) : null}
-          {LIST_COLORS.map((color) => (
-            <Form.Dropdown.Item
-              key={color.name}
-              value={color.name}
-              title={color.name[0].toUpperCase() + color.name.slice(1)}
-              icon={dot(color.hex)}
-            />
-          ))}
+          {colorItems()}
         </Form.Dropdown>
       )}
       {canPrivate ? (
@@ -390,14 +392,7 @@ export function SmartListForm({ smart }: { smart?: SmartList }) {
       <Form.Separator />
       <Form.Dropdown title="Color" {...itemProps.color}>
         {smart ? <Form.Dropdown.Item value="" title="Keep current" /> : null}
-        {LIST_COLORS.map((color) => (
-          <Form.Dropdown.Item
-            key={color.name}
-            value={color.name}
-            title={color.name[0].toUpperCase() + color.name.slice(1)}
-            icon={dot(color.hex)}
-          />
-        ))}
+        {colorItems()}
       </Form.Dropdown>
       <Form.TextField title="Emoji" placeholder="Optional" {...itemProps.emoji} />
     </Form>
