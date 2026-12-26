@@ -352,6 +352,17 @@ class PrebuiltInstallTests(unittest.TestCase):
     def install(self, *extra):
         return subprocess.run([str(ROOT / "install.sh"), "--prebuilt", str(self.app), "--allow-local-build", "--shell-completions", "none", *extra], env=self.env, capture_output=True, text=True, timeout=120)
 
+    def test_install_drops_the_browser_download_mark(self):
+        marked = self.root / "download" / self.app.name
+        subprocess.run(["ditto", str(self.app), str(marked)], check=True)
+        subprocess.run(["xattr", "-wr", "com.apple.quarantine", "0083;00000000;Safari;", str(marked)], check=True)
+        self.app = marked
+        installed = self.install()
+        self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)
+        for folder in ("Applications", "Library", "bin"):
+            names = subprocess.run(["xattr", "-r", str(self.root / folder)], capture_output=True, text=True, check=True).stdout
+            self.assertNotIn("com.apple.quarantine", names, folder)
+
     def test_install_upgrade_rollback_and_uninstall(self):
         installed = self.install()
         self.assertEqual(installed.returncode, 0, installed.stdout + installed.stderr)

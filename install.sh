@@ -243,6 +243,9 @@ if [[ -n "$PREBUILT_APP" ]]; then
         signature="$(/usr/bin/codesign -dvvv "$PREBUILT_APP" 2>&1)"
         [[ "$signature" == *"Authority="* && "$signature" != *"Signature=adhoc"* ]] || fail "A local build needs a certificate signature to preserve permission identity."
     fi
+    # The checks passed, so drop the browser's download mark. macOS 27 would stop
+    # the background host on its own "Are you sure you want to open it?" question.
+    /usr/bin/xattr -dr com.apple.quarantine "$PREBUILT_APP" 2>/dev/null || true
     distribution="$PREBUILT_APP/Contents/Resources/distribution.json"
     [[ "$(/usr/bin/plutil -extract format raw "$distribution")" == "1" ]] || fail "Unsupported distribution format."
     [[ "$(/usr/bin/plutil -extract architecture raw "$distribution")" == "$NATIVE_ARCH" ]] || fail "Release architecture mismatch."
