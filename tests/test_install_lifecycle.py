@@ -721,6 +721,29 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assert_installed_contract()
         self.assertNotEqual(changed.read_text(), "# edited by hand\n")
 
+    def test_only_recorded_files_that_changed_are_asked_about(self) -> None:
+        # An old file that no record lists stays, also when another one goes to the Trash.
+        self.run_script(INSTALL, "--shell-completions", "none")
+        old = self.bin / "completions" / "_remctl"
+        old.parent.mkdir()
+        old.write_text("# from an older RemCTL\n")
+        changed = self.client / "remctl_runtime.py"
+        changed.write_text("# edited by hand\n")
+        refused = self.run_script(INSTALL, "--shell-completions", "none", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(f"These RemCTL files changed since RemCTL installed them:\033[0m\n  {changed}\n", refused.stdout)
+        status, output = self.run_in_terminal("--shell-completions", "none", answer="y", prompt=b"Move them to the Trash")
+        self.assertEqual(status, 0, output)
+        self.assertEqual(len(list((self.prefix / ".Trash").iterdir())), 1)
+        self.assertEqual(old.read_text(), "# from an older RemCTL\n")
+        # With the old folder's own record there, its files are checked as before.
+        record = self.bin / ".remctl-install-manifest.json"
+        record.write_text(json.dumps({"version": 1, "entries": {}}))
+        record.chmod(0o600)
+        refused = self.run_script(INSTALL, "--shell-completions", "none", check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(f"  {old}\n", refused.stdout)
+
     def test_a_failed_upgrade_puts_changed_files_back_and_a_finished_one_moves_them_to_the_trash(self) -> None:
         # The yes used to empty the old folder right away, so a later failure left the old command broken.
         self.make_legacy_2x_install()

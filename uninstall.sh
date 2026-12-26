@@ -569,6 +569,17 @@ remove_alias() {
     fi
 }
 
+# An early RemCTL's files that no install record lists stay, as they do in an update.
+name_unrecorded_files() {
+    local name names=""
+    [[ ! -e "$1/.remctl-install-manifest.json" && ! -L "$1/.remctl-install-manifest.json" ]] || return 0
+    while IFS= read -r name; do
+        case "$name" in remctl|rctl|reminders) continue ;; esac
+        if [[ -e "$1/$name" || -L "$1/$name" ]]; then names+="${names:+, }$name"; fi
+    done < <(printf '%s\n' "${FILES[@]}" | LC_ALL=C sort)
+    [[ -z "$names" ]] || echo "Unused files from an older RemCTL stay in $1: $names"
+}
+
 REMOVED_BIN_DIRS=()
 for bin_dir in "${BIN_DIRS[@]}"; do
     bin_owned "$bin_dir" || continue
@@ -598,6 +609,7 @@ if [[ "$CLIENT_OWNED" == "1" ]]; then
         for link in "${HOME_LINKS[@]}"; do remove_file "$link"; done
         REMOVED_BIN_DIRS+=("$HOME/bin")
     fi
+    for folder in ${REMOVED_BIN_DIRS[@]+"${REMOVED_BIN_DIRS[@]}"}; do name_unrecorded_files "$folder"; done
     # The commands' links, only where they still point at this install.
     if recorded_command_owned; then
         remove_file "$RECORDED_BIN_DIR/remctl"

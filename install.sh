@@ -969,16 +969,18 @@ installed_app_owned() {
 
 # Checks one commands folder: where the installed commands are ("installed"), or
 # where they are about to move ("new"). `other` is a second remctl path that
-# leads to RemCTL. Exits 0 when everything there is RemCTL's, 6 when `remctl`
-# belongs to something else, or 1, 3, 4, or 5 as described below.
+# leads to RemCTL. Exits 0 when nothing there is in the way, 6 when `remctl`
+# belongs to something else, or 1, 3, 4, or 5 as described below. Writes the names
+# of old files that no install record lists to $UNRECORDED, one per line.
+UNRECORDED="$BUILD_STAGE/unrecorded-files"
 installed_bin_owned() {
     local folder="$2" role=installed other=""
     if [[ "$folder" != "$OLD_BIN_DIR" ]]; then role=new; other="$OLD_BIN_DIR/remctl"
     # Someone's own link to ~/bin/remctl can outlive an uninstalled RemCTL.
     elif [[ "$folder" == "$LOCAL_BIN" && ! -e "$HOME_BIN/remctl" ]]; then other="$HOME_BIN/remctl"; fi
-    "$CAPABILITY_PYTHON" -B -I -S - "$folder" "$folder/.remctl-install-manifest.json" "$ADOPT_EXISTING" "$1" "$CLIENT_DIR" "$OWNERSHIP_MANIFEST" "$role" "$other" <<'PY'
+    "$CAPABILITY_PYTHON" -B -I -S - "$folder" "$folder/.remctl-install-manifest.json" "$ADOPT_EXISTING" "$1" "$CLIENT_DIR" "$OWNERSHIP_MANIFEST" "$role" "$other" "$UNRECORDED" <<'PY'
 import hashlib, json, os, stat, sys
-root, manifest, adopt, app_contract, client, client_manifest, role, other = sys.argv[1:]
+root, manifest, adopt, app_contract, client, client_manifest, role, other, unrecorded = sys.argv[1:]
 # Everything a pre-2.7.3 install kept in the commands folder (root).
 managed={
  "remctl","remctl_runtime.py","remctl_images.py","remctl_serialization.py","remctl_smart_lists.py",
@@ -1022,6 +1024,11 @@ def report(status, paths):
     if status == 5: print("Ownership mismatch: " + ", ".join(paths), file=sys.stderr)
     print("\n".join(paths))
     raise SystemExit(status)
+
+def leave_unrecorded():
+    """An early RemCTL's files, such as those a 1.x install with PREFIX=~/.local left. Nothing uses them, and they stay."""
+    names=sorted(name for name in managed-commands if os.path.lexists(os.path.join(root,name)))
+    with open(unrecorded,"w",encoding="utf-8") as handle: handle.writelines(name+"\n" for name in names)
 
 def legacy_status(names):
     """The pre-2.7.3 check of the commands folder, for the managed names in `names`."""
@@ -1096,8 +1103,10 @@ if role == "new":
     if os.path.lexists(manifest):
         status, paths = legacy_status(managed-{"remctl"} if linked else managed)
         if status: report(status, paths)
+    else: leave_unrecorded()
     raise SystemExit(0)
 if os.path.lexists(client_manifest):
+    readable=True
     client_present=sorted(name for name in client_managed if os.path.lexists(os.path.join(client,name)))
     try:
         value=read_manifest(client_manifest,2); entries=value["entries"]; links=value["bin"]
@@ -1108,11 +1117,13 @@ if os.path.lexists(client_manifest):
         expected=links if value.get("binDir") == root else standard_links
     except (OSError,ValueError,KeyError,TypeError,json.JSONDecodeError):
         problems=[os.path.join(client,name) for name in client_present] + [client_manifest]
-        expected=standard_links
+        expected=standard_links; readable=False
     if os.path.lexists(command) and not matches(command,expected["remctl"]) and not leads_to_remctl(): problems.append(command)
-    # Old files left in the commands folder must still match their own manifest.
-    status, paths = legacy_status(managed-commands)
-    if status != 0: problems += paths or [os.path.join(root,name) for name in sorted(managed-commands) if os.path.lexists(os.path.join(root,name))]
+    # Old files left in the commands folder must still match their own manifest, if it has one.
+    if readable and not os.path.lexists(manifest): leave_unrecorded()
+    else:
+        status, paths = legacy_status(managed-commands)
+        if status != 0: problems += paths or [os.path.join(root,name) for name in sorted(managed-commands) if os.path.lexists(os.path.join(root,name))]
     if problems: report(5, problems)
     raise SystemExit(0)
 # No client folder yet: a pre-2.7.3 install, or none. Client files without a
@@ -1194,8 +1205,10 @@ if [[ -e "$APP_PATH" || -L "$APP_PATH" ]]; then
     installed_app_owned || fail "Refusing to replace an app that does not match the signed RemCTL contract: $APP_PATH"
     APP_CONTRACT=1
 fi
+UNRECORDED_PATHS=$'\n'
 check_commands_folder() {
-    local folder="$1" status=0 paths
+    local folder="$1" status=0 paths name names=""
+    : > "$UNRECORDED"
     paths="$(installed_bin_owned "$APP_CONTRACT" "$folder")" || status=$?
     case "$status" in
         0) ;;
@@ -1203,6 +1216,8 @@ check_commands_folder() {
         6) fail "Nothing was changed: $folder/remctl isn't part of RemCTL. Move or rename it, then run the installer again, or choose another commands folder with REMCTL_BIN_DIR." ;;
         *) fail "Nothing was changed: RemCTL's files in $folder (listed above) come from an install it can't verify. Move those files out of $folder and run the installer again. For a 2.0 prerelease you have reviewed, add --adopt-existing-install once." ;;
     esac
+    while IFS= read -r name; do names+="${names:+, }$name"; UNRECORDED_PATHS+="$folder/$name"$'\n'; done < "$UNRECORDED"
+    [[ -z "$names" ]] || echo "Unused files from an older RemCTL stay in $folder: $names"
 }
 # Look at the new folder before anything from the old one goes to the Trash.
 [[ "$OLD_BIN_DIR" == "$BIN_DIR" ]] || check_commands_folder "$BIN_DIR"
@@ -1307,16 +1322,18 @@ if [[ "$BIN_DIR" == "$LOCAL_BIN" && "$BIN_DIR_CHOSEN$APP_CONTRACT" == "00" && -z
     link_from_home_bin remctl
 fi
 # Retire a pre-2.7.3 layout: the ownership check above verified each of these
-# files, or the person chose to adopt them. remctl, rctl, and reminders are
-# replaced by the links above. MCP servers already running from the old
+# files, or the person chose to adopt them. A folder's files that no record lists
+# stay. remctl, rctl, and reminders are replaced by the links above. MCP servers already running from the old
 # layout read some files from it, so the end of the install says to restart them.
-OLD_LAYOUT_RETIRED=0
+OLD_LAYOUT_RETIRED=0; RETIRED_FOLDERS=()
 retire_old_layout() {
     local item
+    [[ "$UNRECORDED_PATHS" != *$'\n'"$1/"* ]] || return 0
     for item in "${CLIENT_ITEMS[@]}" .remctl-install-manifest.json; do
         [[ "$item" != "remctl" ]] || continue
         if [[ -e "$1/$item" || -L "$1/$item" ]]; then add_pair "" "$1/$item"; OLD_LAYOUT_RETIRED=1; fi
     done
+    if [[ "$OLD_LAYOUT_RETIRED" == "1" ]]; then RETIRED_FOLDERS+=("$1"); fi
 }
 if [[ "$OLD_BIN_FIXED" != "1" ]]; then retire_old_layout "$OLD_BIN_DIR"; fi
 # A second, recorded copy in the folder the commands move to.
@@ -1448,11 +1465,13 @@ SERVICE_QUIESCED=0
 if [[ ${#TO_TRASH[@]} -gt 0 ]]; then
     if [[ -s "$BUILD_STAGE/trash.log" ]]; then cat "$BUILD_STAGE/trash.log" || true; else echo "Moved the old files to the Trash." || true; fi
 fi
-# Python's caches and the empty folders a pre-2.7.3 install left in the commands folder.
-for module in remctl_runtime remctl_images remctl_serialization remctl_smart_lists remctl_broker remctl_capability_policy remctl_capabilities remctl_mcp remctl_events remctl_workspace remctl_plugin; do
-    rm -f -- "$BIN_DIR/__pycache__/${module}.cpython-"*.pyc "$OLD_BIN_DIR/__pycache__/${module}.cpython-"*.pyc 2>/dev/null || true
+# Python's caches and the empty folders a retired pre-2.7.3 install left in the commands folder.
+for folder in ${RETIRED_FOLDERS[@]+"${RETIRED_FOLDERS[@]}"}; do
+    for module in remctl_runtime remctl_images remctl_serialization remctl_smart_lists remctl_broker remctl_capability_policy remctl_capabilities remctl_mcp remctl_events remctl_workspace remctl_plugin; do
+        rm -f -- "$folder/__pycache__/${module}.cpython-"*.pyc 2>/dev/null || true
+    done
+    rmdir -- "$folder/__pycache__" "$folder/completions" 2>/dev/null || true
 done
-for folder in "$BIN_DIR" "$OLD_BIN_DIR"; do rmdir -- "$folder/__pycache__" "$folder/completions" 2>/dev/null || true; done
 
 # The HTTP process imports the client modules once, and launchd reads its file only
 # when it loads the service. Reload an already-running endpoint after publishing, or

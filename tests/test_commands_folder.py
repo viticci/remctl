@@ -46,7 +46,7 @@ class CommandsFolderTests(unittest.TestCase):
 
     def run_script(self, script: Path, *arguments: str, fails: bool = False, **environment: str) -> str:
         built = os.environ.get("REMCTL_TEST_DISTRIBUTION_APP")
-        if script.name == "install.sh":
+        if script == INSTALL:
             arguments = ("--shell-completions", "none", *arguments)
             if built:
                 arguments = ("--prebuilt", built, "--allow-local-build", *arguments)
@@ -439,6 +439,66 @@ class CommandsFolderTests(unittest.TestCase):
         shutil.copytree(self.old, self.new, symlinks=True)
         self.install()
         self.assert_new_layout()
+
+    # Old files that no install record lists
+
+    def old_files(self) -> dict[str, tuple[int, bytes]]:
+        """Everything in ~/.local/bin except RemCTL's three links."""
+        return {str(path.relative_to(self.new)): (path.stat().st_ino, path.read_bytes())
+                for path in self.new.rglob("*") if path.is_file() and not path.is_symlink()}
+
+    def assert_old_files_stay(self) -> None:
+        """An update that fails, one that works, and an uninstall all leave them alone, without a Terminal."""
+        files, before = self.old_files(), self.tree()
+        self.install(fails=True, REMCTL_TEST_PUBLISH_FAIL_AT="-1")
+        self.assertEqual(self.tree(), before)
+        names = ", ".join(sorted(name for name in files if "__pycache__" not in name))
+        said = f"Unused files from an older RemCTL stay in {self.new}: {names}\n"
+        self.assertIn(said, self.install())
+        self.assertEqual(self.old_files(), files)
+        self.assertEqual(os.readlink(self.new / "remctl"), str(self.client / "remctl"))
+        done = subprocess.run([str(self.new / "remctl"), "--version"], env=self.environment, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assert_no_leftovers()
+        self.assertIn(said, self.run_script(UNINSTALL, "--dry-run"))
+        self.assertIn(said, self.run_script(UNINSTALL))
+        self.assertEqual(self.old_files(), files)
+        self.assertEqual((self.links(self.old), self.client.exists(), self.app.exists()), ({}, False, False))
+        self.assertFalse(any(path.is_symlink() for path in self.new.iterdir()))
+
+    def git_show(self, item: str) -> bytes:
+        done = subprocess.run(["git", "cat-file", "blob", item], cwd=ROOT, capture_output=True)
+        if done.returncode:
+            self.skipTest(f"{item} isn't in this checkout's history")
+        return done.stdout
+
+    def test_an_old_completion_file_stays(self) -> None:
+        # The file from April 2026 that stopped the first update after 2.12.0 on a real Mac.
+        self.make_old_default()
+        (self.new / "completions").mkdir(parents=True)
+        (self.new / "completions" / "_remctl").write_bytes(self.git_show("81c8fa081ac38ca733c3600d1851528f32f8426f"))
+        self.install()
+        self.assert_old_files_stay()
+
+    def test_the_rest_of_an_old_install_in_local_bin_stays(self) -> None:
+        # The 1.x docs offered PREFIX="$HOME/.local". The move to ~/.local/bin asked for
+        # that `remctl` to be moved away, and left the other files.
+        source = self.home.parent / "1.7.1"
+        source.mkdir()
+        archive = subprocess.run(["git", "archive", "v1.7.1"], cwd=ROOT, capture_output=True)
+        if archive.returncode:
+            self.skipTest("the v1.7.1 tag is not available")
+        subprocess.run(["tar", "-x", "-C", str(source)], input=archive.stdout, check=True)
+        self.run_script(source / "install.sh", "--shell-completions", "none", PREFIX=str(self.home / ".local"))
+        shutil.rmtree(source)
+        self.make_old_default()
+        self.assertIn(f"{self.new}/remctl isn't part of RemCTL", self.install(fails=True))
+        (self.new / "remctl").rename(self.home / "remctl-1.7.1")
+        (self.new / "__pycache__").mkdir(exist_ok=True)
+        (self.new / "__pycache__" / "remctl_runtime.cpython-313.pyc").write_bytes(b"cache")
+        self.assertIn("Unused files from an older RemCTL stay in", self.install())
+        self.assertLessEqual({"remctl_runtime.py", "remctl-bridge", "completions/_remctl"}, set(self.old_files()))
+        self.assert_old_files_stay()
 
     # Stopping the installer
 

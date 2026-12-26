@@ -4,6 +4,7 @@ import importlib.machinery
 import importlib.util
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -15,6 +16,9 @@ if str(ROOT) not in sys.path:
 # Set unconditionally so an override inherited from the shell can't bypass them.
 os.environ["REMCTL_PRIVATE_PATH"] = str(ROOT / "tests" / "remctl-private-stub")
 os.environ["REMCTL_BRIDGE_PATH"] = str(ROOT / "tests" / "remctl-bridge-stub")
+# An MCP server keeps an events database in the settings folder. This one is deleted when the tests end.
+_settings = tempfile.TemporaryDirectory(prefix="remctl-settings-")
+os.environ["REMCTL_CONFIG_DIR"] = _settings.name
 
 
 def load_module(name: str, relative_path: str):

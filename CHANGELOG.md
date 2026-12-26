@@ -4,6 +4,7 @@
 
 ### Fixes
 
+- Old RemCTL files in the commands folder no longer block an update. If you once installed RemCTL 1.x with `PREFIX="$HOME/.local"`, some of its files could still be in `~/.local/bin`, and after 2.12.0 moved the commands there, the next update stopped. Files that RemCTL has no record of now stay where they are, and the installer and uninstaller name them. RemCTL doesn't use them, so you can delete them.
 - The uninstaller's check that it can write to a folder before it removes anything now covers all of them: the shell completions, the settings folder and the folder that holds it, and a LaunchAgent in a custom folder. In 2.12.0, uninstalling could still stop halfway if one of those was read-only, or if its permissions kept you from opening it.
 - Uninstalling no longer refuses because of a read-only commands folder whose `remctl` belongs to another tool. RemCTL has nothing to remove there.
 
