@@ -13,9 +13,9 @@ RemCTL 2.12.0 moves the commands from `~/bin` to `~/.local/bin` (#98) and fixes 
 
 ## Upgrades tested
 
-Real published installers in throwaway homes: 1.7.1, 2.0.0, 2.2.0, 2.7.2, 2.7.3, and 2.11.4. For each one: 2.12.0 fails at its last step and every file is back; 2.12.0 installs; both paths run; uninstalling leaves nothing in either folder; the old version installs and runs again. 2.11.4 also installs straight over 2.12.0 and keeps `~/.local/bin`.
+Real published installers in throwaway homes: 1.7.1, 2.0.0, 2.2.0, 2.7.2, 2.7.3, and 2.11.4. For each one: 2.12.0 fails at its last step and every file is back; 2.12.0 installs; both paths run; uninstalling leaves nothing in either folder; the old version installs and runs again. This was repeated with the published app: 94 checks, no failures. 2.11.4 also installs straight over 2.12.0 and keeps `~/.local/bin`.
 
-A virtual machine with macOS 26.5.2, starting from the public 2.11.4 disk image: a double-click upgrade to this disk image kept the Reminders and Automation grants (same dates), the shell profile, a test reminder, and an AI app entry that names `~/bin/remctl`. Going back to 2.11.4 worked both ways the docs describe. That part, and the full first upgrade, used the build before the last fix to PATH lookups; the double-click upgrade was repeated with the published file.
+A virtual machine with macOS 26.5.2, starting from the public 2.11.4 disk image: a double-click upgrade to this disk image kept the Reminders and Automation grants (same dates), the shell profile, a test reminder, and an AI app entry that names `~/bin/remctl`. Going back to 2.11.4 worked both ways the docs describe. Going back, and the first upgrade, used the build before the last fix to PATH lookups; the double-click upgrade was repeated with the published file.
 
 Source builds, 2.11.4 to 2.12.0 and back, with and without uninstalling: the app's signing requirement, which macOS permissions depend on, was the same after every step.
 
@@ -29,6 +29,8 @@ Source builds, 2.11.4 to 2.12.0 and back, with and without uninstalling: the app
 ## Review
 
 GPT-6.2 Sol reviewed the change and found four things to fix, all fixed: approved files went to the Trash too early, a leftover record could offer another tool's command for the Trash, uninstalling could leave dead links in `~/bin`, and Raycast wasn't noticed before its first launch. A second round on those fixes found that two changed files with the same name could overwrite each other in the Trash; that is fixed too. One point was not adopted: uninstalling removes a `~/bin` link with RemCTL's name and target even if the user made it.
+
+A third round, after publication, checked only the last fixes. The uninstaller's new check has gaps, all with unusual permissions: it can still stop halfway if `Client/completions`, the folder that holds `~/.config/remctl`, or an old custom LaunchAgents folder is read-only, and it refuses without need if the commands folder is read-only and its `remctl` now belongs to another tool. Earlier versions had no such check at all, so 2.12.0 is no worse in the first three cases. They are left for the next release.
 
 ## Signed and notarized artifact
 
