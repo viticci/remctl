@@ -1289,7 +1289,9 @@ class RegistrationTests(unittest.TestCase):
         }
         for header, expected in cases.items():
             with self.subTest(header=header), tempfile.TemporaryDirectory() as tmp, \
+                 mock.patch.object(remctl_mcp.shutil, "which", return_value=None), \
                  mock.patch.object(remctl_mcp, "remove_codex", return_value={"ok": True}) as remove:
+                # No codex command, so nothing here can reach the real Codex settings.
                 codex, missing = Path(tmp) / "config.toml", Path(tmp) / "missing.json"
                 codex.write_text(plugin + header + body, encoding="utf-8")
                 entry = next(e for e in remctl_mcp.registration_status(
