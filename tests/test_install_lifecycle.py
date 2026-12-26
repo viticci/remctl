@@ -1187,6 +1187,8 @@ class InstallerLifecycleTests(unittest.TestCase):
         environment = self.environment.copy()
         environment.pop("REMCTL_SKIP_LAUNCHSERVICES", None)
         environment["REMCTL_CODESIGN_IDENTITY"] = match.group(2)
+        # The certificate is in the real home folder's keychain. A dry run writes nothing there.
+        environment["HOME"] = str(Path.home())
         protected_python = next(
             (
                 path
