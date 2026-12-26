@@ -37,7 +37,7 @@ remctl mcp uninstall codex
 | Hermes Agent | Nothing automatic. `remctl mcp config --format hermes` prints the `mcp_servers` entry for `~/.hermes/config.yaml`. | Paste it, then start a new Hermes session. See [hermes.md](hermes.md). |
 | Other clients | `remctl mcp config` prints JSON, TOML, YAML, and shell snippets. | Paste into the client's MCP settings. |
 
-To connect Claude Code to one project only, run `remctl mcp install claude-code --scope project` (writes the project's shared `.mcp.json`) or `--scope local` (just you) in the project's folder. Codex has no project command; paste the output of `remctl mcp config --format project-toml` into the project's `.codex/config.toml`. A project's files are shared, so both leave out your home folder and RemCTL's Python: `"command": "/bin/sh", "args": ["-c", "PATH=\"$HOME/bin:$HOME/.local/bin:$PATH\" exec remctl mcp serve"]`. That works for anyone who installed RemCTL in either commands folder the installer offers, `~/bin` or `~/.local/bin`; a folder of your own is added to the list. Those folders come before the rest of `PATH`, as in the RemCTL plugin, so an unrelated `remctl` command, such as Homebrew's Kerberos client, can't start instead. Doctor reads a `sh -c` command the way the shell runs it, and also accepts `${HOME}/bin/remctl` in a `.mcp.json`, which Claude Code expands itself (Codex doesn't). `remctl mcp status` and `doctor` count these connections: they read the `.mcp.json` of each project Claude Code lists in `~/.claude.json` and the `.codex/config.toml` of each project in Codex's `config.toml`, and show the project, as in `Claude Code (project: /path/to/project)`.
+To connect Claude Code to one project only, run `remctl mcp install claude-code --scope project` (writes the project's shared `.mcp.json`) or `--scope local` (just you) in the project's folder. Codex has no project command; paste the output of `remctl mcp config --format project-toml` into the project's `.codex/config.toml`. A project's files are shared, so both leave out your home folder and RemCTL's Python: `"command": "/bin/sh", "args": ["-c", "PATH=\"$HOME/.local/bin:$HOME/bin:$PATH\" exec remctl mcp serve"]`. That works for anyone who installed RemCTL in `~/.local/bin`, or in `~/bin`, where versions before 2.12.0 went; a folder of your own is added to the list. Those folders come before the rest of `PATH`, as in the RemCTL plugin, so an unrelated `remctl` command, such as Homebrew's Kerberos client, can't start instead. Doctor reads a `sh -c` command the way the shell runs it, and also accepts `${HOME}/bin/remctl` in a `.mcp.json`, which Claude Code expands itself (Codex doesn't). `remctl mcp status` and `doctor` count these connections: they read the `.mcp.json` of each project Claude Code lists in `~/.claude.json` and the `.codex/config.toml` of each project in Codex's `config.toml`, and show the project, as in `Claude Code (project: /path/to/project)`.
 
 The user-wide and local launch command uses an absolute Python path so GUI apps with a minimal `PATH` can start the server. For a normal install, that's RemCTL's protected Python, `/Library/RemCTL/Python/<content-id>/bin/python3.13`. `remctl mcp config --format command` shows the exact command. (Maintainer installs that use a Homebrew Python get the formula's stable `opt` path, not the versioned `Cellar` folder that `brew upgrade` deletes.)
 
@@ -58,10 +58,10 @@ Gemini doesn't offer local servers in every account. If the form asks only for a
 3. For **Command**, paste what this prints in Terminal:
 
    ```bash
-   echo "$HOME/bin/remctl mcp serve"
+   echo "$HOME/.local/bin/remctl mcp serve"
    ```
 
-   If you installed RemCTL's commands somewhere else, use that folder instead of `$HOME/bin`.
+   If you installed RemCTL's commands somewhere else, use that folder instead of `$HOME/.local/bin`.
 4. Turn on **Allow full file access**. Without it, Gemini's sandbox stops `remctl` from starting and the form says **Couldn't start server**. This lifts Gemini's own file limits for RemCTL's server. It isn't a macOS permission: the Capability Host still holds the access to Reminders, and Gemini reaches your reminders through RemCTL's tools.
 5. Click **Next**, read what Gemini asks you to approve, and connect.
 
@@ -273,7 +273,7 @@ The [Codex plugin](desktop-plugin.md) starts the same server with `REMCTL_PLUGIN
 
 In plugin mode the server instructions are one short sentence that points to the plugin's reminders skill. Codex copies the instructions into every tool it shows the agent, and it hides tools from plugins in this format once they pass 8,000 bytes each or 64,000 bytes shared with other such plugins, such as NotesCTL. Codex also drops every parameter description from a tool whose parameters pass 5,000 bytes, as `update_reminder`'s do, so that tool's own description lists what needs `private`. A test keeps the 21 standard tools under 28,500 bytes; it counts higher than Codex does.
 
-The plugin launches `remctl mcp serve` from `$REMCTL_BIN_DIR`, `~/bin`, or `~/.local/bin`, then from `PATH`. See [custom install locations](desktop-plugin.md#custom-install-locations) if RemCTL lives elsewhere.
+The plugin launches `remctl mcp serve` from `$REMCTL_BIN_DIR`, `~/.local/bin`, or `~/bin`, then from `PATH`. See [custom install locations](desktop-plugin.md#custom-install-locations) if RemCTL lives elsewhere.
 
 ## Protocol
 

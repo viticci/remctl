@@ -516,7 +516,7 @@ class InstallerLifecycleTests(unittest.TestCase):
         pid, window = pty.fork()
         if pid == 0:
             os.chdir(ROOT)
-            os.execve(sys.executable, command, dict(self.environment, REMCTL_TEST_HOST_WAIT="1"))
+            os.execve(sys.executable, command, dict(self.environment, REMCTL_TEST_WAIT_AT="host"))
         output, deadline = b"", time.monotonic() + 120
         while b"test wait" not in output:
             ready, _, _ = select.select([window], [], [], max(0, deadline - time.monotonic()))
@@ -619,22 +619,6 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assertIn("Unresolved installer backup", blocked.stdout)
         self.assertIn("to the Trash, then run the uninstaller again", blocked.stdout)
         self.assertEqual(backup.read_text(), "recovery generation")
-
-    def test_installer_refuses_foreign_alias_before_build(self) -> None:
-        self.bin.mkdir()
-        alias = self.bin / "rctl"
-        alias.write_text("foreign command")
-        result = self.run_script(
-            INSTALL,
-            "--dry-run",
-            "--shell-completions",
-            "none",
-            check=False,
-        )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Refusing to replace unrelated alias path", result.stdout)
-        self.assertEqual(alias.read_text(), "foreign command")
-        self.assertFalse(self.app.exists())
 
     def test_installer_and_uninstaller_refuse_modified_manifest_artifact(self) -> None:
         self.run_script(INSTALL, "--shell-completions", "none")

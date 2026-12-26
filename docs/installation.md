@@ -2,7 +2,7 @@
 
 RemCTL installs four things:
 
-- The `remctl` command, in `~/bin`, with the files it runs in `~/Library/Application Support/RemCTL/Client`.
+- The `remctl` command, in `~/.local/bin`, with the files it runs in `~/Library/Application Support/RemCTL/Client`.
 - **RemCTL Capability Host**, a signed app in `~/Applications` that holds the macOS permissions and runs every command that touches Reminders.
 - A background service (a LaunchAgent) that starts the host when you log in.
 - A private copy of Python under `/Library/RemCTL`, which only the host and the CLI use.
@@ -155,6 +155,7 @@ An update that keeps the same signature keeps your permissions, so you only need
 After an upgrade:
 
 - AI apps that already had RemCTL open keep running the old code until they reconnect or you start a new session.
+- Upgrading from 2.11.4 or earlier moves the commands from `~/bin` to `~/.local/bin`. The old paths keep working; see [Where things go](#where-things-go).
 - Upgrading from 2.7.2 or earlier moves RemCTL's files out of `~/bin`. AI apps that had RemCTL open still run its tools, but can't load its reminder cards until you quit and reopen them.
 - If the Tailscale endpoint is running, the installer restarts it and checks that it's healthy. If that fails, run `remctl mcp status` and repair it with `remctl mcp install tailscale`.
 - Codex plugin users should refresh the plugin. See [Updating the plugin](desktop-plugin.md#update).
@@ -164,7 +165,7 @@ After an upgrade:
 A scheduled job can update RemCTL from a checkout with nobody at the keyboard:
 
 ```bash
-./install.sh --non-interactive --release 2.11.4
+./install.sh --non-interactive --release 2.12.0
 ```
 
 - `--non-interactive` never prompts and never runs `sudo`. The only step that can need a password is installing a protected Python that the Mac doesn't have yet. Releases often share one, so most updates need none. When an update does need one, the installer stops before changing anything and exits with status 77. Run the installer once in Terminal to enter the password. It also stops, instead of asking, when an older install's files need confirming, and it skips `--bootstrap`'s onboarding.
@@ -230,7 +231,7 @@ If you installed the download, don't switch to `./install.sh --from-source` to r
 
 | What | Default location |
 | --- | --- |
-| Commands (`remctl`, `rctl`, `reminders`) | `~/bin` |
+| Commands (`remctl`, `rctl`, `reminders`) | `~/.local/bin` |
 | Everything the commands run | `~/Library/Application Support/RemCTL/Client` |
 | Capability Host | `~/Applications/RemCTL Capability Host.app` |
 | Background service | `~/Library/LaunchAgents/net.macstories.remctl.capability-host.plist` |
@@ -239,19 +240,39 @@ If you installed the download, don't switch to `./install.sh --from-source` to r
 | Protected Python | `/Library/RemCTL/Python/<content-id>` |
 | Build certificate | `~/Library/Application Support/RemCTL Signing` |
 
-To install under `~/.local` instead, set `PREFIX` on every install and upgrade:
+To choose another place, set `PREFIX`:
 
 ```bash
-PREFIX="$HOME/.local" ./install.sh --from-source --bootstrap
+PREFIX="$HOME/Tools" ./install.sh --from-source --bootstrap
 ```
 
-A custom prefix moves the commands, the app, the socket, and the folder of files the commands run (`$PREFIX/Library/Application Support/RemCTL/Client`). The LaunchAgent stays in `~/Library/LaunchAgents`, because that's where macOS looks at login. For finer control, `REMCTL_BIN_DIR` and `REMCTL_APP_DIR` choose the commands folder and the app folder, and `REMCTL_LAUNCH_AGENT_DIR` the LaunchAgent's. The Codex and Claude Code plugins find `remctl` in `~/bin` or `~/.local/bin`; see [the plugin guide](desktop-plugin.md#custom-install-locations) for other locations.
+A custom prefix moves the commands (to `$PREFIX/bin`), the app, the socket, and the folder of files the commands run (`$PREFIX/Library/Application Support/RemCTL/Client`). The LaunchAgent stays in `~/Library/LaunchAgents`, because that's where macOS looks at login. For finer control, `REMCTL_BIN_DIR` and `REMCTL_APP_DIR` choose the commands folder and the app folder, and `REMCTL_LAUNCH_AGENT_DIR` the LaunchAgent's. The Codex and Claude Code plugins find `remctl` in `~/.local/bin` or `~/bin`; see [the plugin guide](desktop-plugin.md#custom-install-locations) for other locations.
 
-An upgrade or reinstall that sets none of `PREFIX`, `REMCTL_BIN_DIR`, and `REMCTL_APP_DIR` keeps the installed RemCTL where it is, so the disk image's **Install RemCTL** upgrades a custom install instead of adding a second copy in `~/bin`. The installer finds it through the background service, and the uninstaller does the same. Setting any of them installs to the place you name.
+An upgrade or reinstall that sets none of `PREFIX`, `REMCTL_BIN_DIR`, and `REMCTL_APP_DIR` keeps the installed RemCTL where it is, so the disk image's **Install RemCTL** upgrades a custom install instead of adding a second copy. The installer finds it through the background service, and the uninstaller does the same. Setting any of them installs to the place you name.
 
-RemCTL 2.7.3 moved everything except the three commands out of the commands folder. `remctl` there is now a link to the client folder, and `rctl` and `reminders` still point at `remctl`. The first install of 2.7.3 or later moves an older install's files out of `~/bin` after checking them, as one step that's undone if anything fails. AI apps connected to `~/bin/remctl` keep working. To go back to 2.7.2 or earlier, first run the newer uninstaller with `--keep-config`, then install the older version; the older installer doesn't recognize the new links in `~/bin`.
+### The move from `~/bin`
 
-RemCTL 2.11.4 changed the host's LaunchAgent. To go back to 2.11.3 or earlier, also run the newer uninstaller with `--keep-config` first. The older installer doesn't recognize the new file and stops without changing anything.
+Before 2.12.0, the commands went in `~/bin`. An upgrade moves them to `~/.local/bin`, the folder other command-line tools use, and you don't have to do anything:
+
+- `~/bin/remctl`, `~/bin/rctl`, and `~/bin/reminders` become links to the command in `~/.local/bin`, so scripts, AI apps, and a PATH that name the old folder keep working. Names that weren't there aren't added.
+- The move is one step. If anything fails, or you stop the installer, the previous RemCTL is back in `~/bin`.
+- A folder you chose with `PREFIX` or `REMCTL_BIN_DIR` stays. Earlier versions didn't record whether you chose `~/bin` yourself, so it moves too. To keep the commands there, run `REMCTL_BIN_DIR="$HOME/bin" ./install.sh` once; later upgrades remember it.
+- If `~/.local/bin/remctl` belongs to another tool, the installer stops before it changes anything. If only `rctl` or `reminders` does, that name stays with the other tool.
+- If you can't write to `~/.local/bin`, the commands stay in `~/bin` until you can.
+
+A new install creates nothing in `~/bin`, with one temporary exception: on a Mac with Raycast it adds a link at `~/bin/remctl`, because the extension in the Raycast Store only looks there. A later extension also looks in `~/.local/bin`.
+
+To go back to 2.11.4, run its installer. It keeps the commands in `~/.local/bin`, and the links in `~/bin` go on working. To go back to 2.11.4 with the commands in `~/bin`, or to an older version, uninstall first with the newer uninstaller, then install the older version:
+
+```bash
+./uninstall.sh --keep-config
+```
+
+### Earlier layouts
+
+RemCTL 2.7.3 moved everything except the three commands out of the commands folder. `remctl` there is now a link to the client folder, and `rctl` and `reminders` still point at `remctl`. The first install of 2.7.3 or later moves an older install's files out of `~/bin` after checking them, as one step that's undone if anything fails. AI apps connected to `~/bin/remctl` keep working.
+
+RemCTL 2.11.4 changed the host's LaunchAgent. An installer from before then doesn't recognize the new file and stops without changing anything, which is why going back further needs the uninstaller first.
 
 Don't copy files by hand. That skips the signed host, the protected Python, the background service, and the socket.
 
@@ -265,15 +286,15 @@ Maintainers can still point the legacy developer installer at an existing protec
 
 ## PATH and shell completion
 
-PATH is the list of folders where Terminal looks for commands. A new Mac's list doesn't include `~/bin`, so typing `remctl` there gives "command not found", even though RemCTL is installed and works in your AI apps.
+PATH is the list of folders where Terminal looks for commands. A new Mac's list doesn't include `~/.local/bin`, so typing `remctl` there gives "command not found", even though RemCTL is installed and works in your AI apps.
 
 Guided setup checks for this and asks 'Add remctl to Terminal's PATH?'. If you say yes, it adds this line, under a comment naming RemCTL, to the file your login shell reads (`~/.zprofile` for zsh, the Mac's default):
 
 ```bash
-export PATH="$PATH:$HOME/bin"
+export PATH="$PATH:$HOME/.local/bin"
 ```
 
-Then open a new Terminal window. The folder goes last on purpose, so nothing in it can replace one of macOS's own commands. If you say no, setup changes nothing and prints the full path to type, plus the line to add later.
+Then open a new Terminal window. The folder goes last on purpose, so nothing in it can replace one of macOS's own commands. If you say no, setup changes nothing and prints the full path to type, plus the line to add later. It doesn't ask if `remctl` already works in your shell, for example through the link an upgrade left in `~/bin`.
 
 To add it without the question, for example from a script, use `--add-to-path`:
 
@@ -283,7 +304,7 @@ To add it without the question, for example from a script, use `--add-to-path`:
 
 Without that option or a yes, the installer never edits your shell's files, and `--non-interactive` never asks. bash and fish get the same treatment: in bash the line goes in the first of `~/.bash_profile`, `~/.bash_login`, and `~/.profile` that exists, and in fish in `~/.config/fish/conf.d/remctl.fish`. If you use a different commands folder, the line names that one.
 
-If `remctl` still isn't found, type its full path followed by `doctor`, as in `~/bin/remctl doctor`. It says what to add and where. `which remctl` shows which copy you're running; if it's `~/.local/bin/remctl`, keep using `PREFIX="$HOME/.local"` for upgrades.
+If `remctl` still isn't found, type its full path followed by `doctor`, as in `~/.local/bin/remctl doctor`. It says what to add and where. `which remctl` shows which copy you're running.
 
 The installer sets up shell completion (`--shell-completions none` skips it). To set it up again:
 
@@ -317,6 +338,6 @@ Then run the uninstaller from a checkout (`./uninstall.sh`) or from inside the i
 ~/Applications/"RemCTL Capability Host.app"/Contents/Resources/Distribution/uninstall.sh
 ```
 
-It checks that every file belongs to RemCTL before removing it. It stops the host and removes the app, the LaunchAgent, the socket, the CLI, and `~/.config/remctl`. `--keep-config` keeps your settings, and `--dry-run` shows the plan without changing anything. It leaves the protected Python and your build certificate in place, and it doesn't revoke macOS permissions.
+It checks that every file belongs to RemCTL before removing it. It stops the host and removes the app, the LaunchAgent, the socket, the CLI, the links an upgrade left in `~/bin`, and `~/.config/remctl`. `--keep-config` keeps your settings, and `--dry-run` shows the plan without changing anything. It leaves the protected Python and your build certificate in place, and it doesn't revoke macOS permissions.
 
-If the installer added its line to your shell's profile, the uninstaller removes that line, unless something else is still in the commands folder. MailCTL and PhotoCTL use `~/bin` too, and removing the line would stop Terminal finding them.
+If the installer added its line to your shell's profile, the uninstaller removes that line, unless something else is still in the commands folder. Other tools use `~/.local/bin` too, and removing the line would stop Terminal finding them.

@@ -361,26 +361,41 @@ class CommandsFolderTests(unittest.TestCase):
 
     def test_restored_files_leave_no_stage_folders_even_if_the_old_service_stays_down(self) -> None:
         # A failed update put the files back but couldn't restart the old service, and
-        # then kept its empty stage folders, one of them in the commands folder.
-        cleanup = INSTALL.read_text().split("\ncleanup() {\n", 1)[1].split("\n}\n", 1)[0]
-        for restored, kept in ((0, False), (1, True)):
-            with self.subTest(files_restored=restored == 0):
+        # then kept its empty stage folders, one of them in the commands folder. This runs
+        # the installer's real cleanup and rollback; only launchd is replaced.
+        source = INSTALL.read_text()
+        function = lambda name: f"{name}() {{\n" + source.split(f"\n{name}() {{\n", 1)[1].split("\n}\n", 1)[0] + "\n}"
+        for fail_at, kept in (("0", False), ("1", True)):
+            with self.subTest(files_restored=not kept):
                 root = Path(tempfile.mkdtemp(dir=self.home))
                 stages = {name: root / name for name in ("CLIENT_STAGE", "APP_STAGE", "AGENT_STAGE", "BUILD_STAGE", "BIN_STAGE")}
                 for folder in stages.values():
                     folder.mkdir()
                 (root / "agent.plist").touch()
                 values = {**stages, "OLD_AGENT_PATH": root / "agent.plist", "APP_PATH": root / "app", "CLIENT_DIR": root / "client",
-                          "BIN_DIR": root / "bin", "STAGED_HTTP_AGENT": root / "http", "JOURNAL": root / "journal"}
+                          "BIN_DIR": root / "bin", "STAGED_HTTP_AGENT": root / "http", "JOURNAL": stages["BUILD_STAGE"] / "journal",
+                          "CAPABILITY_PYTHON": sys.executable, "AGENT_LABEL": LABEL}
+                command, backup = root / "remctl", root / "remctl.remctl-transaction-backup"
+                command.write_text("new")
+                backup.write_text("old")
+                values["JOURNAL"].write_text(json.dumps({"source": str(root / "gone"), "destination": str(command),
+                                                         "backup": str(backup), "existed": True}) + "\n")
                 script = "\n".join([
                     "set -u; RED=; RESET=; LSREGISTER=; PREBUILT_COPY=; RECOVERY_FAILED=0; COMMITTED=0; NEW_FOLDERS=()",
                     "TRANSACTION_ACTIVE=1; SERVICE_QUIESCED=1; OLD_SERVICE_LOADED=1; CAPABILITY_SIMULATION=0",
+                    f"REMCTL_TEST_ROLLBACK_FAIL_AT={fail_at}",
                     *(f"{name}='{value}'" for name, value in values.items()),
                     "stop_job() { :; }; safe_remove_socket() { :; }; job_loaded() { return 1; }; bootstrap_job() { return 1; }",
-                    f"rollback_publish() {{ return {restored}; }}", "cleanup() {", cleanup, "}", "(exit 1)", "cleanup"])
+                    # The injected rollback failure is for simulations only.
+                    function("rollback_publish").replace('"$CAPABILITY_SIMULATION" <<', '1 <<'), function("cleanup"), "(exit 1)", "cleanup"])
                 result = subprocess.run(["/bin/bash", "-c", script], capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("RECOVERY ERROR", result.stderr)
+                if not kept:
+                    self.assertEqual((command.read_text(), backup.exists()), ("old", False))
+                    self.assertIn("background service didn't start", result.stderr)
+                    self.assertIn(f"launchctl bootstrap gui/{os.getuid()} {root}/agent.plist", result.stderr)
+                    self.assertIn(f"launchctl kickstart -k gui/{os.getuid()}/{LABEL}", result.stderr)
                 self.assertEqual([name for name, folder in stages.items() if folder.exists() and name != "BIN_STAGE"],
                                  ["CLIENT_STAGE", "APP_STAGE", "AGENT_STAGE", "BUILD_STAGE"] if kept else [])
 

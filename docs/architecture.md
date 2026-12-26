@@ -32,7 +32,8 @@ remctl-permissions (Swift)            the Full Disk Access helper window
 Default paths:
 
 ```text
-~/bin/remctl, rctl, reminders                         links to the client
+~/.local/bin/remctl, rctl, reminders                  links to the client
+~/bin/remctl, rctl, reminders                         links to ~/.local/bin, left by an upgrade from before 2.12.0
 ~/Library/Application Support/RemCTL/Client/          the client and its modules
 ~/Applications/RemCTL Capability Host.app             the host
 ~/Library/LaunchAgents/net.macstories.remctl.capability-host.plist

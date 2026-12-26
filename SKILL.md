@@ -233,5 +233,5 @@ The host is the only macOS privacy target. `onboard` requests Reminders and Auto
 For private-API drift audits, send `{"action":"capabilities"}` to the installed `remctl-private`; it is read-only and reports `saveCalled: false`. For a live release check of the installed generation:
 
 ```bash
-REMCTL_CAPABILITY_HOST=force python3 scripts/live_private_matrix.py --remctl "$HOME/bin/remctl"
+REMCTL_CAPABILITY_HOST=force python3 scripts/live_private_matrix.py --remctl "$HOME/.local/bin/remctl"
 ```

@@ -31,7 +31,7 @@ npm run dev
 
 **Moving to the Store version:** remove the development copy first, so Raycast doesn't show two sets of RemCTL commands, then [install RemCTL from the Store](https://www.raycast.com/viticci/remctl).
 
-If RemCTL isn't installed at `~/bin/remctl`, set **RemCTL Path** in the extension's preferences. The commands show a setup screen until RemCTL is found and ready.
+The extension looks for `~/.local/bin/remctl`, then `~/bin/remctl`. If RemCTL is somewhere else, set **RemCTL Path** in the extension's preferences. The commands show a setup screen until RemCTL is found and ready.
 
 ## Publish to the Raycast Store
 

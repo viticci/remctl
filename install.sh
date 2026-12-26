@@ -706,7 +706,10 @@ cleanup() {
                 if wait_for_transport; then recovery_ready=1; fi
             fi
             if [[ "$recovery_ready" != "1" ]]; then
-                echo -e "${RED}RECOVERY ERROR:${RESET} The previous files were restored, but its capability-host service did not recover. Re-run the installer after checking $OLD_AGENT_PATH." >&2
+                echo -e "${RED}RECOVERY ERROR:${RESET} The previous RemCTL is back, but its background service didn't start. If macOS is asking something about RemCTL, answer that first. Then start the service with these two commands:" >&2
+                # %q keeps a path with spaces in one piece when it is pasted.
+                printf '  launchctl bootstrap gui/%s %q\n  launchctl kickstart -k gui/%s/%s\n' "$(id -u)" "$OLD_AGENT_PATH" "$(id -u)" "$AGENT_LABEL" >&2
+                echo "If the first one says the service is already loaded, go on with the second. 'remctl doctor' shows whether it runs." >&2
             fi
         else
             echo -e "${RED}RECOVERY ERROR:${RESET} Rollback was incomplete. Backups and journal were preserved; do not reinstall until they are resolved. Journal: $JOURNAL" >&2

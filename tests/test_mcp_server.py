@@ -913,6 +913,9 @@ class RegistrationTests(unittest.TestCase):
             for client_name in ("claude-code", "codex"):
                 self.assertEqual(status(shell, client_name), (True, None), client_name)
                 self.assertEqual(status(generated, client_name), (True, None), client_name)
+                # What RemCTL wrote before 2.12.0, in a file other people may still have.
+                before = {"command": "/bin/sh", "args": ["-c", 'PATH="$HOME/bin:$HOME/.local/bin:$PATH" exec remctl mcp serve']}
+                self.assertEqual(status(before, client_name), (True, None), client_name)
                 self.assertEqual(status({"command": "/bin/sh", "args": ["-c", "exec ~/bin/remctl mcp"]}, client_name), (True, None))
                 # Neither sh nor the app expands these, so they start nothing.
                 for broken in ({"command": "/bin/sh", "args": ["-c", "exec '$HOME/bin/remctl' mcp"]},
@@ -925,7 +928,7 @@ class RegistrationTests(unittest.TestCase):
                 self.assertEqual(status(server), (True, None), server)
                 self.assertEqual(status(server, "codex"), (False, "different_cli"), server)
             self.assertEqual(status({"command": "/bin/sh", "args": ["-c", 'exec "$HOME/bin/other" mcp']}), (False, "different_cli"))
-            # Written on a Mac that keeps its commands in ~/.local/bin, the shared entry still runs ~/bin/remctl here.
+            # Every Mac writes the same shared entry, whichever of the two folders its commands are in.
             other_layout = dict(zip(("command", "args"), remctl_mcp.project_server_command(root / ".local" / "bin" / "remctl")))
             self.assertEqual(other_layout, generated)
             self.assertEqual(status({"command": "/usr/bin/python3", "args": ["-c", 'exec "$HOME/bin/remctl" mcp']}), (False, "different_cli"))
@@ -941,7 +944,7 @@ class RegistrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HOME": os.path.realpath(tmp)}), \
              mock.patch.object(remctl_mcp.shutil, "which", side_effect=lambda name: "/opt/claude" if name == "claude" else None):
             root, client = self._portable_home(tmp)
-            portable = ["/bin/sh", "-c", 'PATH="$HOME/bin:$HOME/.local/bin:$PATH" exec remctl mcp serve']
+            portable = ["/bin/sh", "-c", 'PATH="$HOME/.local/bin:$HOME/bin:$PATH" exec remctl mcp serve']
             remctl_mcp.install_claude_code(client, scope="project", public_cli=root / "bin" / "remctl", runner=runner)
             self.assertEqual(calls[-1][calls[-1].index("--") + 1:], portable)
             self.assertNotIn(str(root), " ".join(calls[-1]))
@@ -953,7 +956,7 @@ class RegistrationTests(unittest.TestCase):
             self.assertIn(f"args = {json.dumps(portable[1:])}", snippets["project-toml"])
             # A commands folder outside the two documented ones is added, so it still works for its owner.
             self.assertEqual(remctl_mcp.project_server_command(Path("/opt/remctl/bin/remctl"))[1][1],
-                             'PATH="$HOME/bin:$HOME/.local/bin:/opt/remctl/bin:$PATH" exec remctl mcp serve')
+                             'PATH="$HOME/.local/bin:$HOME/bin:/opt/remctl/bin:$PATH" exec remctl mcp serve')
 
     def test_registration_through_the_bin_link_stays_current_after_the_272_to_273_move(self):
         # 2.7.3 moved the CLI into a private folder and left ~/bin/remctl as a link

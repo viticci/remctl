@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.12.0 — 2026-12-26
+
+### Commands move to ~/.local/bin
+
+- RemCTL installs `remctl`, `rctl`, and `reminders` in `~/.local/bin`, the folder other command-line tools use, instead of `~/bin`. Updating moves them, and you don't have to do anything: the old paths in `~/bin` become links, so your scripts, AI apps, and Terminal keep working. Any other folder you chose stays. RemCTL never recorded whether you chose `~/bin` yourself, so it moves in that case too, and the link keeps it working. [What moves, and how to go back](docs/installation.md#the-move-from-bin). Thanks to @alessionossa ([#98](https://github.com/viticci/remctl/issues/98)).
+- Setup no longer offers to change Terminal's PATH when `remctl` already works there.
+- `rctl` or `reminders` from another tool no longer stops the installation. That name stays with the other tool, and RemCTL's other commands are installed.
+
+### Fixes
+
+- Stopping the installer partway puts the previous version back every time. A request to quit that arrived just after the files were swapped could end as a success with backup files left behind, and those blocked the next update.
+- An update that fails no longer leaves empty `.remctl-stage` folders behind when the previous version's service doesn't start again right away. The message now says how to start it.
+
 ## 2.11.4 — 2026-12-26
 
 ### Fixes

@@ -4,6 +4,7 @@
 
 - The completed view and Raycast AI now show the reminders you completed most recently. They used to show the oldest ones in a large library. This needs RemCTL 2.11.2.
 - Libraries with more than 10,000 active reminders load in full. The rest used to be left out without a warning.
+- The extension finds RemCTL in `~/.local/bin`, where RemCTL 2.12.0 installs it, as well as in `~/bin`.
 
 ## [New Icon] - {PR_MERGE_DATE}
 
