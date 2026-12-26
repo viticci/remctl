@@ -500,6 +500,12 @@ CLIENT_STAGE="$(mktemp -d "$CLIENT_DIR/.remctl-stage.XXXXXX")"
 APP_STAGE="$(mktemp -d "$APP_DIR/.remctl-app-stage.XXXXXX")"
 AGENT_STAGE="$(mktemp -d "$LAUNCH_AGENT_DIR/.remctl-agent-stage.XXXXXX")"
 BUILD_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/remctl-build.XXXXXX")"
+# The service for other devices always has its file in the home folder, wherever the
+# host's is. A simulation stays inside its own folder. The staged copy sits beside
+# it, so publishing is a rename.
+HTTP_AGENT_PATH="$HOME/Library/LaunchAgents/net.macstories.remctl.mcp-http.plist"
+[[ "$CAPABILITY_SIMULATION" != "1" ]] || HTTP_AGENT_PATH="$LAUNCH_AGENT_DIR/net.macstories.remctl.mcp-http.plist"
+STAGED_HTTP_AGENT="$HTTP_AGENT_PATH.remctl-stage.$$"
 JOURNAL="$BUILD_STAGE/publish-journal"
 TRANSACTION_ACTIVE=0; OLD_SERVICE_LOADED=0; SERVICE_QUIESCED=0; RECOVERY_FAILED=0
 
@@ -667,7 +673,7 @@ cleanup() {
         RECOVERY_FAILED=1
     fi
     if [[ "$RECOVERY_FAILED" != "1" ]]; then
-        rm -rf -- "$BIN_STAGE" "$CLIENT_STAGE" "$APP_STAGE" "$AGENT_STAGE" "$BUILD_STAGE"
+        rm -rf -- "$BIN_STAGE" "$CLIENT_STAGE" "$APP_STAGE" "$AGENT_STAGE" "$BUILD_STAGE" "$STAGED_HTTP_AGENT"
         # A failed first install of the client folder leaves it empty.
         rmdir -- "$CLIENT_DIR/completions" "$CLIENT_DIR" 2>/dev/null || true
     fi
@@ -829,8 +835,6 @@ plutil -lint "$STAGED_AGENT" >/dev/null
 # and before 2.11.4 that file ran it as background work. Correct that one setting in
 # an existing file. It is published with everything else, so a failed upgrade puts
 # the old file back. Without a file there is nothing to do.
-HTTP_AGENT_PATH="$LAUNCH_AGENT_DIR/net.macstories.remctl.mcp-http.plist"
-STAGED_HTTP_AGENT="$AGENT_STAGE/net.macstories.remctl.mcp-http.plist"
 "$CAPABILITY_PYTHON" -B -I -S - "$HTTP_AGENT_PATH" "$STAGED_HTTP_AGENT" <<'PY'
 import os, plistlib, stat, sys
 path,output=sys.argv[1:]
@@ -1096,7 +1100,7 @@ assert_no_backup() {
     echo -e "${RED}ERROR:${RESET} Stale transaction backup blocks install: $1.remctl-transaction-backup" >&2
     echo "An earlier install stopped before it finished. Paste this command in Terminal to move its leftover files to the Trash, then run the installer again:" >&2
     echo >&2
-    backup_cleanup_command "$BIN_DIR" "$CLIENT_DIR" "$APP_DIR" "$LAUNCH_AGENT_DIR" "$(dirname "$LEGACY_AGENT_PATH")" >&2
+    backup_cleanup_command "$BIN_DIR" "$CLIENT_DIR" "$APP_DIR" "$LAUNCH_AGENT_DIR" "$(dirname "$LEGACY_AGENT_PATH")" "$(dirname "$HTTP_AGENT_PATH")" >&2
     exit 1
 }
 # The one command that moves an interrupted install's leftovers to the Trash,

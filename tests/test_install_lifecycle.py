@@ -1077,11 +1077,21 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assertEqual(plistlib.loads(self.agent.read_bytes()), {**host, "ProcessType": "Interactive"})
         self.assert_no_backups()
 
+        # An interrupted install left this file's backup: neither script may go on.
+        leftover = Path(f"{service}.remctl-transaction-backup")
+        leftover.write_bytes(original)
+        for script in (INSTALL, UNINSTALL):
+            blocked = self.run_script(script, check=False)
+            self.assertNotEqual(blocked.returncode, 0)
+            self.assertIn(str(leftover), blocked.stdout)
+        leftover.unlink()
+
         # Someone else's file under this name stays as it is.
         foreign = plistlib.dumps({**old, "ProgramArguments": ["/usr/bin/true"]})
         service.write_bytes(foreign)
         self.run_script(INSTALL, "--shell-completions", "none")
         self.assertEqual(service.read_bytes(), foreign)
+        self.assertEqual(list(self.agents.glob("*.remctl-stage.*")), [])
         self.run_script(UNINSTALL, "--keep-config")
         self.assertFalse(self.agent.exists())
 

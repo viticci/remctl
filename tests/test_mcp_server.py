@@ -2029,7 +2029,19 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
                 with mock.patch.object(remctl_mcp, "http_agent_plist_path", return_value=plist):
                     self.assertTrue(remctl_mcp.reload_http_agent(runner=launchd))
                 self.assertEqual(calls, expected)
-                self.assertEqual(plist.read_bytes() if has_file else b"", b"as published" if has_file else b"")
+                if has_file:
+                    self.assertEqual(plist.read_bytes(), b"as published")
+
+        # The old job wouldn't go, so launchd kept its old settings: not a reload.
+        def stuck(argv, **kwargs):
+            busy = argv[1] == "bootstrap"
+            return subprocess.CompletedProcess(argv, 37 if busy else 0, "", "Operation already in progress" if busy else "")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(remctl_mcp, "_wait_for_http_agent_exit"):
+            plist = Path(tmp) / "agent.plist"
+            plist.write_bytes(b"as published")
+            with mock.patch.object(remctl_mcp, "http_agent_plist_path", return_value=plist):
+                self.assertFalse(remctl_mcp.reload_http_agent(runner=stuck))
 
     def test_http_agent_plist_and_remote_snippets(self):
         plist = remctl_mcp.http_agent_plist(Path("/Users/x/bin/remctl"))

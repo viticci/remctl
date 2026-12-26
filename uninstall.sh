@@ -380,6 +380,10 @@ if [[ -z "${REMCTL_LAUNCH_AGENT_DIR:-}" && "$AGENT_PATH" != "$LEGACY_AGENT_PATH"
     fi
 fi
 
+# The service for other devices has its file here; see install.sh.
+HTTP_AGENT_PATH="$HOME/Library/LaunchAgents/net.macstories.remctl.mcp-http.plist"
+[[ "$SKIP_LAUNCHSERVICES" != "1" ]] || HTTP_AGENT_PATH="$LAUNCH_AGENT_DIR/net.macstories.remctl.mcp-http.plist"
+
 # An interrupted install owns the recovery decision. Never delete either side.
 check_backup() {
     [[ -e "$1.remctl-transaction-backup" || -L "$1.remctl-transaction-backup" ]] || return 0
@@ -387,7 +391,7 @@ check_backup() {
     echo "An earlier install stopped before it finished. Paste this command in Terminal to move its leftover files to the Trash, then run the uninstaller again:" >&2
     echo >&2
     backup_cleanup_command "${BIN_DIRS[@]}" ${RECORDED_BIN_DIR:+"$RECORDED_BIN_DIR"} "$CLIENT_DIR" "$APP_DIR" "$LAUNCH_AGENT_DIR" \
-        "$(dirname "$ORIGINAL_AGENT_PATH")" "$(dirname "$LEGACY_AGENT_PATH")" >&2
+        "$(dirname "$ORIGINAL_AGENT_PATH")" "$(dirname "$LEGACY_AGENT_PATH")" "$(dirname "$HTTP_AGENT_PATH")" >&2
     exit 1
 }
 # The one command that moves an interrupted install's leftovers to the Trash,
@@ -401,7 +405,7 @@ backup_cleanup_command() {
     done
     printf ' %s\n' "-maxdepth 2 -name '*.remctl-transaction-backup' -prune -exec mv -f {} ~/.Trash/ \;"
 }
-check_backup "$APP_PATH"; check_backup "$AGENT_PATH"; check_backup "$ORIGINAL_AGENT_PATH"; check_backup "$LEGACY_AGENT_PATH"
+check_backup "$APP_PATH"; check_backup "$AGENT_PATH"; check_backup "$ORIGINAL_AGENT_PATH"; check_backup "$LEGACY_AGENT_PATH"; check_backup "$HTTP_AGENT_PATH"
 for bin_dir in "${BIN_DIRS[@]}" ${RECORDED_BIN_DIR:+"$RECORDED_BIN_DIR"}; do
     for name in "${FILES[@]}"; do check_backup "$bin_dir/$name"; done
 done

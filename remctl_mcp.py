@@ -3593,6 +3593,7 @@ def _load_http_agent(plist: Path, *, runner: Callable[..., Any] | None = None) -
         restarted = _launchctl("kickstart", "-k", f"{domain}/{HTTP_AGENT_LABEL}", runner=runner)
         if restarted.returncode != 0:
             return {"ok": False, "error": (restarted.stderr or restarted.stdout).strip() or "launchctl kickstart failed", "plist": str(plist)}
+        return {"ok": True, "plist": str(plist), "restartedInPlace": True}
     return {"ok": True, "plist": str(plist)}
 
 
@@ -3608,7 +3609,9 @@ def reload_http_agent(*, runner: Callable[..., Any] | None = None) -> bool:
     disabled = _launchctl("print-disabled", domain, runner=runner).stdout
     if not plist.is_file() or re.search(rf'"{re.escape(HTTP_AGENT_LABEL)}" => (disabled|true)', disabled):
         return restart_http_agent(runner=runner)
-    return _load_http_agent(plist, runner=runner)["ok"]
+    result = _load_http_agent(plist, runner=runner)
+    # Restarted in place, it runs, but with the settings from before the upgrade.
+    return result["ok"] and not result.get("restartedInPlace")
 
 
 def remove_http_agent(*, runner: Callable[..., Any] | None = None, plist_path: Path | None = None) -> dict[str, Any]:
