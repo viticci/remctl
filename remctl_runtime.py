@@ -212,10 +212,10 @@ class TerminalPath:
     """Whether Terminal finds the folder remctl is in, and how to make it."""
 
     folder: Path
-    on_path: bool  # this process's PATH has the folder
+    on_path: bool  # this process's PATH finds remctl
     profile: Path | None  # the file the login shell reads; None for a shell we don't know
     line: str | None  # what to add to that file; None if the folder can't be added
-    in_profile: bool  # the file already adds the folder, so a new window will find it
+    in_profile: bool  # the file already lets a new window find remctl
 
     @property
     def profile_name(self) -> str:
@@ -244,11 +244,19 @@ class TerminalPath:
 
 
 def terminal_path(folder: Path | str) -> TerminalPath:
-    """Look for the commands folder on PATH, then in the login shell's profile."""
+    """Look for the commands folder on PATH, then in the login shell's profile.
+
+    An upgrade to 2.12.0 leaves links in ~/bin, the old commands folder. `remctl`
+    works through them, so ~/bin counts too while its link leads to the same file.
+    """
     folder = Path(folder)
     home = Path.home()
-    real = os.path.realpath(folder)
-    on_path = any(entry and os.path.realpath(entry) == real for entry in os.environ.get("PATH", "").split(os.pathsep))
+    folders = [folder]
+    linked = home / "bin" / "remctl"
+    if linked.parent != folder and linked.exists() and os.path.realpath(linked) == os.path.realpath(folder / "remctl"):
+        folders.append(linked.parent)
+    real = {os.path.realpath(each) for each in folders}
+    on_path = any(entry and os.path.realpath(entry) in real for entry in os.environ.get("PATH", "").split(os.pathsep))
     try:
         shell = Path(pwd.getpwuid(os.getuid()).pw_shell).name
     except KeyError:
@@ -266,9 +274,11 @@ def terminal_path(folder: Path | str) -> TerminalPath:
     else:
         profile = None
 
-    text = str(folder)
-    base, rest = ("$HOME", text[len(str(home)):]) if folder.is_relative_to(home) else ("", text)
-    entry = base + rest
+    def as_entry(each: Path) -> str:
+        return "$HOME" + str(each)[len(str(home)):] if each.is_relative_to(home) else str(each)
+
+    entry = as_entry(folder)
+    rest = entry.removeprefix("$HOME")
     line = None
     if profile and not re.search(r'["`$:\\\n]', rest):
         # Always last, so nothing in the folder can replace a macOS command: MailCTL
@@ -280,7 +290,8 @@ def terminal_path(folder: Path | str) -> TerminalPath:
         lines = []
     in_profile = False
     if lines:
-        spellings = "|".join(re.escape(name) for name in {entry, entry.replace("$HOME", "${HOME}"), text})
+        spellings = "|".join(re.escape(name) for each in folders for name in
+                             (as_entry(each), as_entry(each).replace("$HOME", "${HOME}"), str(each)))
         adds_folder = re.compile(
             rf"(?<![A-Za-z_])(?:PATH\+?=|path\+?=|fish_add_path\s).*?(?<![\w/])(?:{spellings})/?(?=[\s:\"')]|$)")
         for text_line in lines:

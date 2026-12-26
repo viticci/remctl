@@ -13839,11 +13839,17 @@ def current_cli_path():
 def public_command_dir():
     """The folder a person runs remctl from.
 
-    Since 2.7.3 ~/bin/remctl is a link into RemCTL's private client folder, which
-    must never go on PATH. When this run started through such a link, name the
-    link's folder.
+    The command there is a link into RemCTL's private client folder, which must
+    never go on PATH. The install record names the folder. Without one, name the
+    folder of the link this run started through.
     """
     here = Path(__file__).resolve()
+    try:
+        recorded = json.loads((here.parent / ".remctl-install-manifest.json").read_text(encoding="utf-8")).get("binDir")
+    except (OSError, ValueError, AttributeError):
+        recorded = None
+    if isinstance(recorded, str) and os.path.isabs(recorded):
+        return Path(recorded)
     invoked = sys.argv[0] if sys.argv else ""
     if invoked:
         path = Path(os.path.abspath(invoked))
@@ -13852,13 +13858,6 @@ def public_command_dir():
                 return path.parent
         except (OSError, RuntimeError):
             pass
-    # Run from the client folder itself: name the commands folder its install record lists.
-    try:
-        recorded = json.loads((here.parent / ".remctl-install-manifest.json").read_text(encoding="utf-8")).get("binDir")
-    except (OSError, ValueError, AttributeError):
-        recorded = None
-    if isinstance(recorded, str) and os.path.isabs(recorded):
-        return Path(recorded)
     return current_cli_path().parent
 
 
@@ -13866,7 +13865,7 @@ def terminal_path_fix():
     """How to make Terminal find `remctl`, for doctor."""
     path = terminal_path(public_command_dir())
     if path.in_profile:
-        return f"Open a new Terminal window. {path.profile_name} already adds {path.folder} to PATH."
+        return f"Open a new Terminal window. {path.profile_name} already lets Terminal find remctl."
     if path.line:
         return f"To add {path.folder} to PATH, put this line in {path.profile_name}, then open a new Terminal window:\n{path.line}"
     return f"Add {path.folder} to PATH."
@@ -14837,7 +14836,7 @@ def mcp_cli_path():
 
 
 def mcp_public_cli_path():
-    """The remctl people run, such as ~/bin/remctl, for a project's shared MCP config.
+    """The remctl people run, such as ~/.local/bin/remctl, for a project's shared MCP config.
 
     Every RemCTL install has one in its commands folder, unlike the private
     client folder that holds the script.

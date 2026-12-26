@@ -2372,8 +2372,8 @@ def server_command(cli_path: Path) -> tuple[str, list[str]]:
     return stable_interpreter(), [str(cli_path), "mcp", "serve"]
 
 
-# The two commands folders install.sh documents: the default and REMCTL_BIN_DIR=~/.local/bin.
-PROJECT_COMMAND_DIRS = ("$HOME/bin", "$HOME/.local/bin")
+# The commands folder, then the one RemCTL used before 2.12.0.
+PROJECT_COMMAND_DIRS = ("$HOME/.local/bin", "$HOME/bin")
 
 
 def project_server_command(cli_path: Path) -> tuple[str, list[str]]:
@@ -2381,9 +2381,9 @@ def project_server_command(cli_path: Path) -> tuple[str, list[str]]:
 
     Other people open the same project, so it can't name this user's home folder,
     commands folder, or RemCTL's Python build, which changes with updates (#89).
-    `sh` finds remctl in either documented commands folder, expanding $HOME
+    `sh` finds remctl in either default commands folder, expanding $HOME
     itself because Codex can't, and the installed remctl starts RemCTL's own
-    Python. Pass the command people run, such as ~/bin/remctl, not the private
+    Python. Pass the command people run, such as ~/.local/bin/remctl, not the private
     client folder it links to: a folder outside the documented two is added too,
     so the command still works for the person who writes it.
     """
@@ -2840,8 +2840,8 @@ def _serve_args(args: list[str]) -> list[str]:
 def _same_cli_args(args: Any, expected: list[str]) -> bool:
     """Whether a registered server runs this RemCTL.
 
-    Since 2.7.3 ~/bin/remctl is a link into RemCTL's private folder, and apps
-    registered before then still name the link. Both paths reach the same file.
+    Apps registered before 2.7.3 name ~/bin/remctl, which is a link since then and
+    leads to ~/.local/bin/remctl since 2.12.0. Every path reaches the same file.
     """
 
     args = _serve_args(list(args)) if isinstance(args, list) else []

@@ -43,7 +43,8 @@ Options:
 
 Environment:
   PREFIX                      Install root (default: $HOME, or the existing install's)
-  REMCTL_BIN_DIR              Commands folder for remctl, rctl, reminders (default: PREFIX/bin)
+  REMCTL_BIN_DIR              Commands folder for remctl, rctl, reminders (default: ~/.local/bin,
+                              or PREFIX/bin if you set PREFIX)
   REMCTL_APP_DIR              App directory (default: PREFIX/Applications)
   REMCTL_LAUNCH_AGENT_DIR     LaunchAgent directory (default: HOME/Library/LaunchAgents)
   REMCTL_CAPABILITY_PYTHON    Protected Python 3.13+ used by the signed host
@@ -52,8 +53,9 @@ Environment:
 
 Only the three commands go in the commands folder; the rest of RemCTL goes in
 PREFIX/Library/Application Support/RemCTL/Client. Without PREFIX,
-REMCTL_BIN_DIR, or REMCTL_APP_DIR, an upgrade keeps the existing install's
-location.
+REMCTL_BIN_DIR, or REMCTL_APP_DIR, an upgrade keeps the location you chose
+before. Before 2.12.0 the commands went in ~/bin by default; an upgrade moves
+them to ~/.local/bin and leaves links in ~/bin, so the old paths keep working.
 
 The default downloads the notarized release. --from-source needs Xcode Command
 Line Tools but no Apple account or paid membership. Both include Python and ask
@@ -162,19 +164,32 @@ find_existing_install() {
     fi
     printf '%s\n%s\n%s\n' "$prefix" "$app_dir" "$bin_dir"
 }
-EXISTING_INSTALL=""
+EXISTING_INSTALL=""; FOUND_BIN_DIR=""
 if [[ -z "${PREFIX:-}" && -z "${REMCTL_BIN_DIR:-}" && -z "${REMCTL_APP_DIR:-}" ]] && EXISTING_INSTALL="$(find_existing_install)"; then
     PREFIX="$(sed -n '1p' <<< "$EXISTING_INSTALL")"
     REMCTL_APP_DIR="$(sed -n '2p' <<< "$EXISTING_INSTALL")"
-    REMCTL_BIN_DIR="$(sed -n '3p' <<< "$EXISTING_INSTALL")"
-    REMCTL_BIN_DIR="${REMCTL_BIN_DIR:-$PREFIX/bin}"
-    if [[ "$PREFIX" != "$HOME" || "$REMCTL_APP_DIR" != "$HOME/Applications" || "$REMCTL_BIN_DIR" != "$HOME/bin" ]]; then
-        echo "Upgrading the RemCTL installed with commands in $REMCTL_BIN_DIR and the app in $REMCTL_APP_DIR."
-    fi
+    FOUND_BIN_DIR="$(sed -n '3p' <<< "$EXISTING_INSTALL")"
+    FOUND_BIN_DIR="${FOUND_BIN_DIR:-$PREFIX/bin}"
+fi
+# The commands go in ~/.local/bin. Until 2.12.0 they went in ~/bin, and nothing
+# recorded whether somebody had chosen that folder, so an unmarked ~/bin is the
+# old default and moves. Since 2.12.0 the install record says when it was chosen
+# (binDirChosen). Any other folder was chosen, and stays.
+LOCAL_BIN="$HOME/.local/bin"; HOME_BIN="$HOME/bin"
+BIN_DIR_CHOSEN=1
+if [[ -n "${REMCTL_BIN_DIR:-}" ]]; then BIN_DIR="$REMCTL_BIN_DIR"
+elif [[ -n "$FOUND_BIN_DIR" && ( "$PREFIX" != "$HOME" || "$FOUND_BIN_DIR" != "$HOME_BIN" ||
+        "$(/usr/bin/plutil -extract binDirChosen raw -o - "$PREFIX/Library/Application Support/RemCTL/Client/.remctl-install-manifest.json" 2>/dev/null || true)" == "true" ) ]]; then
+    BIN_DIR="$FOUND_BIN_DIR"
+    [[ "$BIN_DIR" != "$LOCAL_BIN" ]] || BIN_DIR_CHOSEN=0
+elif [[ -n "${PREFIX:-}" && -z "$EXISTING_INSTALL" ]]; then BIN_DIR="$PREFIX/bin"
+else BIN_DIR="$LOCAL_BIN"; BIN_DIR_CHOSEN=0
 fi
 PREFIX="${PREFIX:-$HOME}"
-BIN_DIR="${REMCTL_BIN_DIR:-$PREFIX/bin}"
 while [[ "$BIN_DIR" == */ && "$BIN_DIR" != "/" ]]; do BIN_DIR="${BIN_DIR%/}"; done
+if [[ -n "$EXISTING_INSTALL" && ( "$PREFIX" != "$HOME" || "$REMCTL_APP_DIR" != "$HOME/Applications" || "$BIN_DIR" != "$LOCAL_BIN" ) ]]; then
+    echo "Upgrading the RemCTL installed with commands in $FOUND_BIN_DIR and the app in $REMCTL_APP_DIR."
+fi
 APP_DIR="${REMCTL_APP_DIR:-$PREFIX/Applications}"
 CONFIG_BASE="${XDG_CONFIG_HOME:-$HOME/.config}"
 CONFIG_DIR="${REMCTL_CONFIG_DIR:-$CONFIG_BASE/remctl}"
@@ -190,8 +205,32 @@ SOCKET_PATH="$PREFIX/Library/Application Support/RemCTL/capability-host.sock"
 CLIENT_DIR="$PREFIX/Library/Application Support/RemCTL/Client"
 IDENTITY_MARKER="$CLIENT_DIR/.remctl-capability-host-signing-identity"
 OWNERSHIP_MANIFEST="$CLIENT_DIR/.remctl-install-manifest.json"
-LEGACY_IDENTITY_MARKER="$BIN_DIR/.remctl-capability-host-signing-identity"
-LEGACY_MANIFEST="$BIN_DIR/.remctl-install-manifest.json"
+# The commands folder the last install recorded (2.7.3 and later).
+PREVIOUS_BIN_DIR="$(/usr/bin/plutil -extract binDir raw -o - "$OWNERSHIP_MANIFEST" 2>/dev/null || true)"
+[[ "$PREVIOUS_BIN_DIR" == /* && "$PREVIOUS_BIN_DIR" != *$'\n'* ]] || PREVIOUS_BIN_DIR=""
+# Whether a folder holds the files RemCTL kept beside its command before 2.7.3.
+has_old_layout() {
+    [[ -e "$1/remctl" || -L "$1/remctl" ]] && [[ -e "$1/remctl_runtime.py" || -e "$1/.remctl-install-manifest.json" ]]
+}
+# Whether this user can create files in a folder, or create the folder itself.
+usable_folder() {
+    local folder="$1"
+    while [[ ! -e "$folder" && ! -L "$folder" && "$folder" == /*/* ]]; do folder="${folder%/*}"; done
+    [[ -d "$folder" && -w "$folder" && -x "$folder" ]]
+}
+# OLD_BIN_DIR is where the installed commands are now: BIN_DIR, or ~/bin when
+# this install moves them. When one folder is a link to the other, nothing moves.
+OLD_BIN_DIR="$BIN_DIR"
+if [[ "$BIN_DIR" == "$LOCAL_BIN" && "$PREFIX" == "$HOME" && ! "$HOME_BIN" -ef "$LOCAL_BIN" ]]; then
+    if [[ "${PREVIOUS_BIN_DIR:-$FOUND_BIN_DIR}" == "$HOME_BIN" ]]; then OLD_BIN_DIR="$HOME_BIN"
+    elif [[ "$BIN_DIR_CHOSEN" == "0" && -z "$PREVIOUS_BIN_DIR$FOUND_BIN_DIR" ]] && has_old_layout "$HOME_BIN"; then OLD_BIN_DIR="$HOME_BIN"
+    fi
+fi
+if [[ "$OLD_BIN_DIR" != "$BIN_DIR" && "$BIN_DIR_CHOSEN" == "0" ]] && ! usable_folder "$BIN_DIR"; then
+    echo "RemCTL's commands stay in $OLD_BIN_DIR, because $BIN_DIR can't be written. A later upgrade moves them once it can."
+    BIN_DIR="$OLD_BIN_DIR"
+fi
+LEGACY_IDENTITY_MARKER="$OLD_BIN_DIR/.remctl-capability-host-signing-identity"
 # A source build keeps the certificate recorded by the last install, wherever it is.
 PRESERVED_IDENTITY_MARKER="$IDENTITY_MARKER"
 if [[ ! -f "$IDENTITY_MARKER" && -f "$LEGACY_IDENTITY_MARKER" ]]; then PRESERVED_IDENTITY_MARKER="$LEGACY_IDENTITY_MARKER"; fi
@@ -301,13 +340,16 @@ done
 fi
 
 # Test mode is isolated by both a non-home prefix and disabled LaunchServices.
+# HOME may be a test's own folder; the account's real home never qualifies.
 CAPABILITY_SIMULATION=0
-if [[ "$SKIP_LAUNCHSERVICES" == "1" && "$PREFIX" != "$HOME" ]]; then
+LOGIN_HOME="$(eval "echo ~$(id -un)")"
+if [[ "$SKIP_LAUNCHSERVICES" == "1" && ( "$PREFIX" != "$HOME" || ! "$HOME" -ef "$LOGIN_HOME" ) ]]; then
     CAPABILITY_SIMULATION=1
-    if ! /usr/bin/python3 -I -S - "$PREFIX" "$LAUNCH_AGENT_DIR" "$HOME" <<'PYTHON'
+    if ! /usr/bin/python3 -I -S - "$PREFIX" "$LAUNCH_AGENT_DIR" <<'PYTHON'
 import os, pwd, sys
-prefix, agent, home = [os.path.realpath(path) for path in sys.argv[1:]]
-login_directory = os.path.realpath(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "Library/LaunchAgents"))
+prefix, agent = [os.path.realpath(path) for path in sys.argv[1:]]
+home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+login_directory = os.path.realpath(os.path.join(home, "Library/LaunchAgents"))
 valid = prefix != home and agent != prefix and agent != login_directory and os.path.commonpath([prefix, agent]) == prefix
 raise SystemExit(0 if valid else 1)
 PYTHON
@@ -477,43 +519,43 @@ fi
 [[ -n "$SIGNING_IDENTITY" && "$SIGNING_IDENTITY" != *$'\n'* && "$SIGNING_IDENTITY" != *$'\r'* ]] || fail "Invalid signing identity."
 if [[ "$SIGNING_IDENTITY" == "-" && "$CAPABILITY_SIMULATION" != "1" ]]; then fail "Ad-hoc signing is allowed only in isolated temp-prefix simulation."; fi
 
-# Do not take over unrelated commands. RemCTL has always used relative aliases,
-# so a different file or link is a collision, not an upgrade target.
-for alias_name in rctl reminders; do
-    alias_path="$BIN_DIR/$alias_name"
-    if [[ -e "$alias_path" || -L "$alias_path" ]]; then
-        [[ -L "$alias_path" && "$(readlink "$alias_path")" == "remctl" ]] || \
-            fail "Refusing to replace unrelated alias path: $alias_path"
-    fi
+usable_folder "$BIN_DIR" || fail "Nothing was changed: RemCTL's commands go in $BIN_DIR, and you can't write to it. Check who owns that folder, or choose another one with REMCTL_BIN_DIR."
+# The old commands folder can be read-only. Links into the client folder (2.7.3
+# and later) go on working there, so they stay as they are.
+OLD_BIN_FIXED=0
+if [[ "$OLD_BIN_DIR" != "$BIN_DIR" && -e "$OLD_BIN_DIR" && ! -w "$OLD_BIN_DIR" ]]; then
+    ! has_old_layout "$OLD_BIN_DIR" || fail "Nothing was changed: the installed RemCTL is in $OLD_BIN_DIR, and you can't write to it. Check who owns that folder, then run the installer again."
+    OLD_BIN_FIXED=1
+fi
+# A short name that belongs to another tool stays that tool's.
+short_name_is_ours() {
+    [[ ! -e "$1" && ! -L "$1" ]] && return 0
+    [[ -L "$1" ]] && [[ "$(readlink "$1")" == "remctl" || "$(readlink "$1")" == "$BIN_DIR/remctl" ||
+        "$1" -ef "$CLIENT_DIR/remctl" || "$1" -ef "$OLD_BIN_DIR/remctl" ]]
+}
+SHORT_NAMES=()
+for name in rctl reminders; do
+    if short_name_is_ours "$BIN_DIR/$name"; then SHORT_NAMES+=("$name")
+    else echo -e "${YELLOW}$BIN_DIR/$name belongs to something else, so it stays as it is.${RESET} Use remctl instead."; fi
 done
 
 echo ""; echo -e "${BOLD}RemCTL Installer${RESET}"
 echo -e "${DIM}Capability Python: $CAPABILITY_PYTHON${RESET}"
 echo -e "${DIM}Signing: $SIGNING_SOURCE${RESET}"; echo ""
 
-# Stage on the same filesystems as destinations so each publish is an atomic rename.
-mkdir -p "$BIN_DIR" "$APP_DIR" "$LAUNCH_AGENT_DIR"
-# The socket's folder must stay private to this user; the host checks for 0700.
-(umask 077 && mkdir -p "$CLIENT_DIR")
-BIN_STAGE="$(mktemp -d "$BIN_DIR/.remctl-stage.XXXXXX")"
-CLIENT_STAGE="$(mktemp -d "$CLIENT_DIR/.remctl-stage.XXXXXX")"
-APP_STAGE="$(mktemp -d "$APP_DIR/.remctl-app-stage.XXXXXX")"
-AGENT_STAGE="$(mktemp -d "$LAUNCH_AGENT_DIR/.remctl-agent-stage.XXXXXX")"
-BUILD_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/remctl-build.XXXXXX")"
 # The service for other devices always has its file in the home folder, wherever the
 # host's is. A simulation stays inside its own folder. The staged copy sits beside
 # it, so publishing is a rename.
 HTTP_AGENT_PATH="$HOME/Library/LaunchAgents/net.macstories.remctl.mcp-http.plist"
 [[ "$CAPABILITY_SIMULATION" != "1" ]] || HTTP_AGENT_PATH="$LAUNCH_AGENT_DIR/net.macstories.remctl.mcp-http.plist"
 STAGED_HTTP_AGENT="$HTTP_AGENT_PATH.remctl-stage.$$"
-JOURNAL="$BUILD_STAGE/publish-journal"
-TRANSACTION_ACTIVE=0; OLD_SERVICE_LOADED=0; SERVICE_QUIESCED=0; RECOVERY_FAILED=0
+TRANSACTION_ACTIVE=0; COMMITTED=0; OLD_SERVICE_LOADED=0; SERVICE_QUIESCED=0
 
 job_loaded() { launchctl print "gui/$(id -u)/$AGENT_LABEL" >/dev/null 2>&1; }
 transport_available() {
     # A failed upgrade from 2.7.2 or earlier restores its broker to the commands folder.
     local client="$CLIENT_DIR"
-    [[ -f "$client/remctl_broker.py" ]] || client="$BIN_DIR"
+    [[ -f "$client/remctl_broker.py" ]] || client="$OLD_BIN_DIR"
     REMCTL_CAPABILITY_HOST_APP="$APP_PATH" REMCTL_CAPABILITY_HOST_SOCKET="$SOCKET_PATH" \
         "$CAPABILITY_PYTHON" -B -I -S -c 'import sys; sys.path.insert(0,sys.argv[1]); import remctl_broker; remctl_broker.ping(timeout=10)' "$client" >/dev/null 2>&1
 }
@@ -641,16 +683,20 @@ PY
     return 0
 }
 cleanup() {
-    # A closing window can send HUP twice. The second must not stop the rollback.
-    result=$?; trap '' HUP; trap - EXIT INT TERM
+    # Nothing may stop the rollback: a closing window can send HUP twice, and
+    # people press Ctrl-C again.
+    result=$?; trap '' HUP INT TERM; trap - EXIT
     rollback_ok=1
     if [[ "$result" -ne 0 && "$TRANSACTION_ACTIVE" == "1" ]]; then
+        if [[ "$result" == "130" || "$result" == "143" ]]; then echo; echo "Stopped. Putting the previous RemCTL back..."; fi
         if [[ "$CAPABILITY_SIMULATION" != "1" ]]; then
             stop_job || true
             safe_remove_socket || rollback_ok=0
             [[ -x "$LSREGISTER" ]] && "$LSREGISTER" -u "$APP_PATH" >/dev/null 2>&1 || true
         fi
         rollback_publish || rollback_ok=0
+    elif [[ "$COMMITTED" == "1" && ( "$result" == "130" || "$result" == "143" ) ]]; then
+        echo; echo "Stopped, but RemCTL is installed. Try it: $BIN_DIR/remctl today"
     fi
     if [[ "$result" -ne 0 && "$SERVICE_QUIESCED" == "1" && "$OLD_SERVICE_LOADED" == "1" && "$CAPABILITY_SIMULATION" != "1" ]]; then
         if [[ "$rollback_ok" == "1" && -f "$OLD_AGENT_PATH" ]]; then
@@ -661,30 +707,63 @@ cleanup() {
             fi
             if [[ "$recovery_ready" != "1" ]]; then
                 echo -e "${RED}RECOVERY ERROR:${RESET} The previous files were restored, but its capability-host service did not recover. Re-run the installer after checking $OLD_AGENT_PATH." >&2
-                RECOVERY_FAILED=1
             fi
         else
             echo -e "${RED}RECOVERY ERROR:${RESET} Rollback was incomplete. Backups and journal were preserved; do not reinstall until they are resolved. Journal: $JOURNAL" >&2
-            RECOVERY_FAILED=1
         fi
     fi
-    if [[ "$rollback_ok" != "1" ]]; then
-        echo -e "${RED}RECOVERY ERROR:${RESET} Rollback verification failed. Staging and journal were preserved at $BUILD_STAGE" >&2
-        RECOVERY_FAILED=1
-    fi
-    if [[ "$RECOVERY_FAILED" != "1" ]]; then
-        rm -rf -- "$BIN_STAGE" "$CLIENT_STAGE" "$APP_STAGE" "$AGENT_STAGE" "$BUILD_STAGE" "$STAGED_HTTP_AGENT"
-        # A failed first install of the client folder leaves it empty.
+    # Only an incomplete rollback still needs the staged files and the journal. Once
+    # the previous files are back they are litter, even if the old service didn't start.
+    if [[ "$rollback_ok" == "1" ]]; then
+        for stage in "$CLIENT_STAGE" "$APP_STAGE" "$AGENT_STAGE" "$BUILD_STAGE" "$STAGED_HTTP_AGENT"; do
+            [[ -z "$stage" ]] || rm -rf -- "$stage"
+        done
+        # A failed first install leaves the folders it created empty.
         rmdir -- "$CLIENT_DIR/completions" "$CLIENT_DIR" 2>/dev/null || true
+        for folder in ${NEW_FOLDERS[@]+"${NEW_FOLDERS[@]}"}; do rmdir -- "$folder" 2>/dev/null || true; done
+    else
+        echo -e "${RED}RECOVERY ERROR:${RESET} Rollback verification failed. Staging and journal were preserved at $BUILD_STAGE" >&2
     fi
     [[ -z "$PREBUILT_COPY" ]] || rm -rf -- "$PREBUILT_COPY"
     exit "$result"
 }
-trap cleanup EXIT INT TERM
-# Closing the Terminal window sends HUP. Untrapped, bash skipped the rollback and
-# left backups that blocked every later install. The window is gone by then, and
-# Python won't start with its output there.
-trap 'exec >/dev/null 2>&1; exit 129' HUP
+# A trap runs with the status of the last command, which is 0 when TERM or Ctrl-C
+# arrives between two steps. Set the status here, or cleanup takes it for a success.
+arm_traps() {
+    trap cleanup EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    # Closing the Terminal window sends HUP. Untrapped, bash skipped the rollback and
+    # left backups that blocked every later install. The window is gone by then, and
+    # Python won't start with its output there.
+    trap 'exec >/dev/null 2>&1; exit 129' HUP
+}
+# Lets a test send a signal at a chosen moment. The waiting process prints, so
+# the test knows it has started.
+test_wait() {
+    [[ "$CAPABILITY_SIMULATION" == "1" && "${REMCTL_TEST_WAIT_AT:-}" == "$1" ]] || return 0
+    /bin/sh -c 'echo "test wait: $1"; exec sleep "$2"' sh "$1" "${REMCTL_TEST_WAIT_SECONDS:-30}"
+}
+
+# Stage on the same filesystems as destinations so each publish is an atomic rename.
+# The commands are links, which publishing creates in place, so the commands folder
+# never holds anything else.
+CLIENT_STAGE=""; APP_STAGE=""; AGENT_STAGE=""; BUILD_STAGE=""; JOURNAL=""; NEW_FOLDERS=()
+arm_traps
+if [[ ! -e "$BIN_DIR" ]]; then
+    NEW_FOLDERS=("$BIN_DIR")
+    [[ -e "$(dirname "$BIN_DIR")" ]] || NEW_FOLDERS+=("$(dirname "$BIN_DIR")")
+fi
+mkdir -p "$BIN_DIR" "$APP_DIR" "$LAUNCH_AGENT_DIR"
+# The socket's folder must stay private to this user; the host checks for 0700.
+(umask 077 && mkdir -p "$CLIENT_DIR")
+BUILD_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/remctl-build.XXXXXX")"
+JOURNAL="$BUILD_STAGE/publish-journal"
+CLIENT_STAGE="$(mktemp -d "$CLIENT_DIR/.remctl-stage.XXXXXX")"
+APP_STAGE="$(mktemp -d "$APP_DIR/.remctl-app-stage.XXXXXX")"
+AGENT_STAGE="$(mktemp -d "$LAUNCH_AGENT_DIR/.remctl-agent-stage.XXXXXX")"
+BIN_STAGE="$BUILD_STAGE/bin"; OLD_BIN_STAGE="$BUILD_STAGE/old-bin"
+mkdir "$BIN_STAGE" "$OLD_BIN_STAGE"
 
 if [[ -n "$PREBUILT_APP" ]]; then
     STAGED_APP="$APP_STAGE/$APP_NAME"
@@ -786,16 +865,16 @@ for alias_name in remctl rctl reminders; do
 done
 # The commands: remctl points into the private folder, and the aliases point at remctl.
 ln -s "$CLIENT_DIR/remctl" "$BIN_STAGE/remctl"
-ln -s remctl "$BIN_STAGE/rctl"; ln -s remctl "$BIN_STAGE/reminders"
+for name in ${SHORT_NAMES[@]+"${SHORT_NAMES[@]}"}; do ln -s remctl "$BIN_STAGE/$name"; done
 
 # Record exact ownership of every public artifact. A filename by itself is never
 # evidence that RemCTL owns the object currently at that path. Version 2 adds
-# the commands folder and its three links; version 1 lived in that folder.
-"$CAPABILITY_PYTHON" -B -I -S - "$CLIENT_STAGE" "$CLIENT_STAGE/.remctl-install-manifest.json" "$BIN_STAGE" "$BIN_DIR" <<'PY'
+# the commands folder and its links; version 1 lived in that folder.
+"$CAPABILITY_PYTHON" -B -I -S - "$CLIENT_STAGE" "$CLIENT_STAGE/.remctl-install-manifest.json" "$BIN_STAGE" "$BIN_DIR" "$BIN_DIR_CHOSEN" <<'PY'
 import hashlib, json, os, stat, sys
-root, output, bin_stage, bin_dir = sys.argv[1:]
+root, output, bin_stage, bin_dir, chosen = sys.argv[1:]
 bin_entries = {name: {"type":"symlink", "target":os.readlink(os.path.join(bin_stage, name))}
-               for name in ("remctl","rctl","reminders")}
+               for name in sorted(os.listdir(bin_stage))}
 entries = {}
 for directory, names, files in os.walk(root):
     names.sort(); files.sort()
@@ -811,7 +890,7 @@ for directory, names, files in os.walk(root):
                 digest = hashlib.sha256(handle.read()).hexdigest()
             entries[relative] = {"type":"file", "sha256":digest}
         else: raise SystemExit(f"unsupported staged artifact: {relative}")
-payload={"version":2,"entries":entries,"binDir":bin_dir,"bin":bin_entries}
+payload={"version":2,"entries":entries,"binDir":bin_dir,"binDirChosen":chosen == "1","bin":bin_entries}
 with open(output,"x",encoding="utf-8") as handle:
     json.dump(payload,handle,sort_keys=True,separators=(",",":")); handle.write("\n")
 os.chmod(output,0o600)
@@ -833,19 +912,22 @@ plutil -lint "$STAGED_AGENT" >/dev/null
 
 # The service for other devices (`remctl mcp install tailscale`) keeps its own file,
 # and before 2.11.4 that file ran it as background work. Correct that one setting in
-# an existing file. It is published with everything else, so a failed upgrade puts
-# the old file back. Without a file there is nothing to do.
-"$CAPABILITY_PYTHON" -B -I -S - "$HTTP_AGENT_PATH" "$STAGED_HTTP_AGENT" <<'PY'
+# an existing file. One written before 2.7.3 also names the command in its old
+# folder; it gets the new path. The file is published with everything else, so a
+# failed upgrade puts the old one back. Without a file there is nothing to do.
+"$CAPABILITY_PYTHON" -B -I -S - "$HTTP_AGENT_PATH" "$STAGED_HTTP_AGENT" "$BIN_DIR" "$OLD_BIN_DIR" "$PREVIOUS_BIN_DIR" "$([[ "$BIN_DIR" != "$LOCAL_BIN" ]] || echo "$HOME_BIN")" <<'PY'
 import os, plistlib, stat, sys
-path,output=sys.argv[1:]
+path,output,bin_dir,*old_dirs=sys.argv[1:]
 try:
     details=os.lstat(path)
     if not stat.S_ISREG(details.st_mode) or details.st_uid != os.getuid(): raise SystemExit(0)
     with open(path,"rb") as handle: value=plistlib.load(handle)
     ours=value["Label"] == "net.macstories.remctl.mcp-http" and value["ProgramArguments"][-3:] == ["mcp","serve","--http"]
 except Exception: raise SystemExit(0)  # Unreadable, or not a file RemCTL wrote: leave it alone.
-if not ours or value.get("ProcessType") == "Interactive": raise SystemExit(0)
-value["ProcessType"]="Interactive"
+old_commands={os.path.join(folder,"remctl") for folder in old_dirs if folder}
+arguments=[os.path.join(bin_dir,"remctl") if item in old_commands else item for item in value["ProgramArguments"]] if ours else []
+if not ours or (value.get("ProcessType") == "Interactive" and arguments == value["ProgramArguments"]): raise SystemExit(0)
+value.update(ProcessType="Interactive",ProgramArguments=arguments)
 with open(output,"xb") as handle: plistlib.dump(value,handle)
 os.chmod(output,stat.S_IMODE(details.st_mode))
 PY
@@ -880,10 +962,18 @@ installed_app_owned() {
     /usr/bin/codesign --verify --deep --strict "$APP_PATH" >/dev/null 2>&1
 }
 
+# Checks one commands folder: where the installed commands are ("installed"), or
+# where they are about to move ("new"). `other` is a second remctl path that
+# leads to RemCTL. Exits 0 when everything there is RemCTL's, 6 when `remctl`
+# belongs to something else, or 1, 3, 4, or 5 as described below.
 installed_bin_owned() {
-    "$CAPABILITY_PYTHON" -B -I -S - "$BIN_DIR" "$LEGACY_MANIFEST" "$ADOPT_EXISTING" "${1:-0}" "$CLIENT_DIR" "$OWNERSHIP_MANIFEST" <<'PY'
+    local folder="$2" role=installed other=""
+    if [[ "$folder" != "$OLD_BIN_DIR" ]]; then role=new; other="$OLD_BIN_DIR/remctl"
+    # Someone's own link to ~/bin/remctl can outlive an uninstalled RemCTL.
+    elif [[ "$folder" == "$LOCAL_BIN" && ! -e "$HOME_BIN/remctl" ]]; then other="$HOME_BIN/remctl"; fi
+    "$CAPABILITY_PYTHON" -B -I -S - "$folder" "$folder/.remctl-install-manifest.json" "$ADOPT_EXISTING" "$1" "$CLIENT_DIR" "$OWNERSHIP_MANIFEST" "$role" "$other" <<'PY'
 import hashlib, json, os, stat, sys
-root, manifest, adopt, app_contract, client, client_manifest = sys.argv[1:]
+root, manifest, adopt, app_contract, client, client_manifest, role, other = sys.argv[1:]
 # Everything a pre-2.7.3 install kept in the commands folder (root).
 managed={
  "remctl","remctl_runtime.py","remctl_images.py","remctl_serialization.py","remctl_smart_lists.py",
@@ -905,6 +995,15 @@ def matches(path, item):
     if item.get("type") != "file" or not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode): return False
     with open(path,"rb") as handle: digest=hashlib.sha256(handle.read()).hexdigest()
     return digest == item.get("sha256")
+command=os.path.join(root,"remctl")
+def leads_to_remctl():
+    """Whether `remctl` here is a link to this RemCTL, directly or through another commands folder."""
+    ours={os.path.realpath(path) for path in (os.path.join(client,"remctl"),other) if path}
+    return os.path.islink(command) and os.path.realpath(command) in ours
+# A short name that isn't RemCTL's own link belongs to another tool. The installer
+# leaves it alone, so it is no reason to stop.
+foreign={name for name in ("rctl","reminders") if os.path.lexists(os.path.join(root,name))
+         and not matches(os.path.join(root,name),standard_links[name])}
 def read_manifest(path, version):
     metadata=os.lstat(path)
     if (not stat.S_ISREG(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode)
@@ -921,6 +1020,7 @@ def report(status, paths):
 
 def legacy_status(names):
     """The pre-2.7.3 check of the commands folder, for the managed names in `names`."""
+    names=names-foreign
     def existing(): return {name for name in names if os.path.lexists(os.path.join(root,name))}
     if os.path.lexists(manifest):
         # A listed file that is gone is fine: the new generation replaces it. Files
@@ -956,7 +1056,7 @@ def legacy_status(names):
             # Preserve the identical alias files accepted by earlier 2.x installers.
             name in ("completions/_rctl","completions/_reminders")
             and matches(path,{"type":"file","sha256":legacy["completions/_remctl"]}))
-    for name in ("rctl","reminders"): valid &= matches(os.path.join(root,name),{"type":"symlink","target":"remctl"})
+    for name in {"rctl","reminders"}-foreign: valid &= matches(os.path.join(root,name),{"type":"symlink","target":"remctl"})
     generated=present & {"remctl-bridge","remctl-private","remctl-permissions","remctl-permissions-icon.png"}
     for name in generated - {"remctl-permissions-icon.png"}:
         path=os.path.join(root,name); metadata=os.lstat(path)
@@ -979,11 +1079,19 @@ def legacy_status(names):
     if valid and (adopt == "1" or not generated): return 0, []
     return (3 if valid else 4), paths
 
+if role == "new":
+    # The commands are about to move here. Only a `remctl` matters: a link to
+    # RemCTL, or a second copy that an installer before 2.7.3 recorded.
+    if os.path.lexists(manifest):
+        status, paths = legacy_status(managed)
+        if status: report(status, paths)
+    elif os.path.lexists(command) and not leads_to_remctl(): report(6, [command])
+    raise SystemExit(0)
 if os.path.lexists(client_manifest):
     client_present=sorted(name for name in client_managed if os.path.lexists(os.path.join(client,name)))
     try:
         value=read_manifest(client_manifest,2); entries=value["entries"]; links=value["bin"]
-        if set(entries) - client_managed or not isinstance(links,dict) or set(links) != commands: raise ValueError
+        if set(entries) - client_managed or not isinstance(links,dict) or "remctl" not in links or set(links) - commands: raise ValueError
         if not all(isinstance(item,dict) for item in links.values()): raise ValueError
         problems=[os.path.join(client,name) for name in client_present
                   if name not in entries or not matches(os.path.join(client,name),entries[name])]
@@ -991,8 +1099,7 @@ if os.path.lexists(client_manifest):
     except (OSError,ValueError,KeyError,TypeError,json.JSONDecodeError):
         problems=[os.path.join(client,name) for name in client_present] + [client_manifest]
         expected=standard_links
-    problems+=[os.path.join(root,name) for name in sorted(commands)
-               if os.path.lexists(os.path.join(root,name)) and not matches(os.path.join(root,name),expected[name])]
+    if os.path.lexists(command) and not matches(command,expected["remctl"]) and not leads_to_remctl(): problems.append(command)
     # Old files left in the commands folder must still match their own manifest.
     status, paths = legacy_status(managed-commands)
     if status != 0: problems += paths or [os.path.join(root,name) for name in sorted(managed-commands) if os.path.lexists(os.path.join(root,name))]
@@ -1001,14 +1108,14 @@ if os.path.lexists(client_manifest):
 # No client folder yet: a pre-2.7.3 install, or none. Client files without a
 # manifest can't be verified, so they are reported with the rest.
 stray=[os.path.join(client,name) for name in sorted(client_managed) if os.path.lexists(os.path.join(client,name))]
-command=os.path.join(root,"remctl")
-if not os.path.lexists(command) or matches(command, standard_links["remctl"]):
+if not os.path.lexists(command) or leads_to_remctl():
     # 2.7.3 links whose install record is gone, for example after the person
     # trashed an unreadable one, or no remctl at all. Links into this client
-    # folder are replaced with the same links, so only foreign aliases count.
+    # folder are replaced with the same links.
     status, paths = legacy_status(managed-commands)
-    stray += [os.path.join(root,name) for name in ("rctl","reminders")
-              if os.path.lexists(os.path.join(root,name)) and not matches(os.path.join(root,name),standard_links[name])]
+elif not any(os.path.lexists(os.path.join(root,name)) for name in (managed-commands)|{".remctl-install-manifest.json"}):
+    # Every RemCTL kept other files beside its command before 2.7.3.
+    report(6, [command])
 else:
     status, paths = legacy_status(managed)
 # A failure the Trash can't fix stops before anything is moved.
@@ -1023,11 +1130,11 @@ PY
 # adopted in place; unverifiable older files go to the Trash. Both need a yes
 # in Terminal; without one, the installer says what to run and changes nothing.
 resolve_legacy_install() {
-    local status="$1" paths="$2" answer listed new_version
+    local status="$1" paths="$2" folder="$3" answer listed new_version
     listed="$(printf '%s\n' "$paths" | paste -sd ',' - | sed 's/,/, /g')"
     new_version="$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$CLIENT_STAGE/remctl" | head -1)"
     if [[ "$status" == "3" ]]; then
-        echo -e "${YELLOW}RemCTL 1.7.1 is installed in $BIN_DIR.${RESET} This replaces it with RemCTL ${new_version:-2}. Your settings stay."
+        echo -e "${YELLOW}RemCTL 1.7.1 is installed in $folder.${RESET} This replaces it with RemCTL ${new_version:-2}. Your settings stay."
         [[ "$DRY_RUN" != "1" ]] || { echo "Dry run: it would be upgraded in place."; return 0; }
         [[ "$NON_INTERACTIVE" != "1" && -t 0 && -t 1 ]] || fail "Nothing was changed. Run the installer in Terminal to confirm, or add --adopt-existing-install."
         read -r -p "Upgrade it? [Y/n] " answer || answer=n
@@ -1038,7 +1145,7 @@ resolve_legacy_install() {
     if [[ "$status" == "5" ]]; then
         echo -e "${YELLOW}These RemCTL files changed since RemCTL installed them:${RESET}"
     else
-        echo -e "${YELLOW}An older RemCTL is installed in $BIN_DIR, and the installer can't verify its files:${RESET}"
+        echo -e "${YELLOW}An older RemCTL is installed in $folder, and the installer can't verify its files:${RESET}"
     fi
     echo "  $listed"
     [[ "$DRY_RUN" != "1" ]] || { echo "Dry run: they would be moved to the Trash."; return 0; }
@@ -1054,7 +1161,7 @@ resolve_legacy_install() {
             mv "$target" "$HOME/.Trash/$(basename "$target").remctl-$(date +%Y%m%d%H%M%S)" || fail "Could not move $target to the Trash."
         fi
     done <<< "$paths"
-    installed_bin_owned "$APP_CONTRACT" >/dev/null || fail "Some old RemCTL files are still there."
+    installed_bin_owned "$APP_CONTRACT" "$folder" >/dev/null || fail "Some old RemCTL files are still there."
     echo "Moved the old files to the Trash."
 }
 
@@ -1066,12 +1173,19 @@ if [[ -e "$APP_PATH" || -L "$APP_PATH" ]]; then
     installed_app_owned || fail "Refusing to replace an app that does not match the signed RemCTL contract: $APP_PATH"
     APP_CONTRACT=1
 fi
-if LEGACY_PATHS="$(installed_bin_owned "$APP_CONTRACT")"; then bin_status=0; else bin_status=$?; fi
-case "$bin_status" in
-    0) ;;
-    3|4|5) resolve_legacy_install "$bin_status" "$LEGACY_PATHS" ;;
-    *) fail "Nothing was changed: RemCTL's files in $BIN_DIR (listed above) come from an install it can't verify. Move those files out of $BIN_DIR and run the installer again. For a 2.0 prerelease you have reviewed, add --adopt-existing-install once." ;;
-esac
+check_commands_folder() {
+    local folder="$1" status=0 paths
+    paths="$(installed_bin_owned "$APP_CONTRACT" "$folder")" || status=$?
+    case "$status" in
+        0) ;;
+        3|4|5) resolve_legacy_install "$status" "$paths" "$folder" ;;
+        6) fail "Nothing was changed: $folder/remctl isn't part of RemCTL. Move or rename it, then run the installer again, or choose another commands folder with REMCTL_BIN_DIR." ;;
+        *) fail "Nothing was changed: RemCTL's files in $folder (listed above) come from an install it can't verify. Move those files out of $folder and run the installer again. For a 2.0 prerelease you have reviewed, add --adopt-existing-install once." ;;
+    esac
+}
+# Look at the new folder before anything from the old one goes to the Trash.
+[[ "$OLD_BIN_DIR" == "$BIN_DIR" ]] || check_commands_folder "$BIN_DIR"
+check_commands_folder "$OLD_BIN_DIR"
 if [[ "$CAPABILITY_SIMULATION" != "1" ]]; then
     new_signature="$(/usr/bin/codesign -d --verbose=4 -r- "$STAGED_APP" 2>&1)" || fail "Could not inspect the staged host signature."
     new_team="$(printf '%s\n' "$new_signature" | sed -n 's/^TeamIdentifier=//p')"
@@ -1100,7 +1214,7 @@ assert_no_backup() {
     echo -e "${RED}ERROR:${RESET} Stale transaction backup blocks install: $1.remctl-transaction-backup" >&2
     echo "An earlier install stopped before it finished. Paste this command in Terminal to move its leftover files to the Trash, then run the installer again:" >&2
     echo >&2
-    backup_cleanup_command "$BIN_DIR" "$CLIENT_DIR" "$APP_DIR" "$LAUNCH_AGENT_DIR" "$(dirname "$LEGACY_AGENT_PATH")" "$(dirname "$HTTP_AGENT_PATH")" >&2
+    backup_cleanup_command "$BIN_DIR" "$OLD_BIN_DIR" "$CLIENT_DIR" "$APP_DIR" "$LAUNCH_AGENT_DIR" "$(dirname "$LEGACY_AGENT_PATH")" "$(dirname "$HTTP_AGENT_PATH")" >&2
     exit 1
 }
 # The one command that moves an interrupted install's leftovers to the Trash,
@@ -1147,37 +1261,66 @@ for item in "${CLIENT_ITEMS[@]}"; do
     if [[ -e "$CLIENT_STAGE/$item" ]]; then add_pair "$CLIENT_STAGE/$item" "$CLIENT_DIR/$item"; fi
 done
 add_pair "$CLIENT_STAGE/.remctl-install-manifest.json" "$OWNERSHIP_MANIFEST"
-for name in remctl rctl reminders; do add_pair "$BIN_STAGE/$name" "$BIN_DIR/$name"; done
+for name in remctl ${SHORT_NAMES[@]+"${SHORT_NAMES[@]}"}; do add_pair "$BIN_STAGE/$name" "$BIN_DIR/$name"; done
+# Leave a link in ~/bin, so scripts, AI apps, and a PATH that name it keep working.
+link_from_home_bin() {
+    ln -s "$BIN_DIR/remctl" "$OLD_BIN_STAGE/$1"
+    add_pair "$OLD_BIN_STAGE/$1" "$HOME_BIN/$1"
+}
+if [[ "$OLD_BIN_FIXED" == "1" ]]; then
+    echo -e "${YELLOW}RemCTL can't write to $OLD_BIN_DIR, so its old links there stay as they are. They still work.${RESET}"
+elif [[ "$OLD_BIN_DIR" != "$BIN_DIR" ]]; then
+    for name in remctl rctl reminders; do
+        [[ -e "$HOME_BIN/$name" || -L "$HOME_BIN/$name" ]] || continue
+        if [[ "$name" == "remctl" ]] || short_name_is_ours "$HOME_BIN/$name"; then link_from_home_bin "$name"; fi
+    done
+fi
+# TEMPORARY, until the Raycast Store has the extension version that also looks in
+# ~/.local/bin (raycast/extensions#35550): the current one only looks for
+# ~/bin/remctl, so a new install on a Mac with Raycast gets that link too.
+if [[ "$BIN_DIR" == "$LOCAL_BIN" && "$BIN_DIR_CHOSEN$APP_CONTRACT" == "00" && -z "$PREVIOUS_BIN_DIR$FOUND_BIN_DIR" &&
+      ! -e "$BIN_DIR/remctl" && ! -e "$HOME_BIN/remctl" && ! -L "$HOME_BIN/remctl" && ! "$HOME_BIN" -ef "$BIN_DIR" &&
+      -d "$HOME/Library/Application Support/com.raycast.macos" ]] && usable_folder "$HOME_BIN"; then
+    if [[ ! -e "$HOME_BIN" && "$DRY_RUN" != "1" ]]; then NEW_FOLDERS+=("$HOME_BIN"); mkdir "$HOME_BIN"; fi
+    link_from_home_bin remctl
+fi
 # Retire a pre-2.7.3 layout: the ownership check above verified each of these
 # files, or the person chose to adopt them. remctl, rctl, and reminders are
 # replaced by the links above. MCP servers already running from the old
 # layout read some files from it, so the end of the install says to restart them.
 OLD_LAYOUT_RETIRED=0
-for item in "${CLIENT_ITEMS[@]}"; do
-    [[ "$item" != "remctl" ]] || continue
-    if [[ -e "$BIN_DIR/$item" || -L "$BIN_DIR/$item" ]]; then add_pair "" "$BIN_DIR/$item"; OLD_LAYOUT_RETIRED=1; fi
-done
-if [[ -e "$LEGACY_MANIFEST" || -L "$LEGACY_MANIFEST" ]]; then add_pair "" "$LEGACY_MANIFEST"; OLD_LAYOUT_RETIRED=1; fi
-# Commands moved to a different folder: retire the old links, if they're RemCTL's.
-PREVIOUS_BIN_DIR="$(/usr/bin/plutil -extract binDir raw -o - "$OWNERSHIP_MANIFEST" 2>/dev/null || true)"
-# Compare the folders themselves, so another spelling of the same folder (a
-# trailing slash, a link, different case on a case-insensitive disk) isn't a move.
-if [[ "$PREVIOUS_BIN_DIR" == /* && "$PREVIOUS_BIN_DIR" -ef "$BIN_DIR" ]]; then
-    PREVIOUS_BIN_DIR=""
-fi
-if [[ "$PREVIOUS_BIN_DIR" == /* && -L "$PREVIOUS_BIN_DIR/remctl" &&
-      "$(readlink "$PREVIOUS_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]; then
+retire_old_layout() {
+    local item
+    for item in "${CLIENT_ITEMS[@]}" .remctl-install-manifest.json; do
+        [[ "$item" != "remctl" ]] || continue
+        if [[ -e "$1/$item" || -L "$1/$item" ]]; then add_pair "" "$1/$item"; OLD_LAYOUT_RETIRED=1; fi
+    done
+}
+if [[ "$OLD_BIN_FIXED" != "1" ]]; then retire_old_layout "$OLD_BIN_DIR"; fi
+# A second, recorded copy in the folder the commands move to.
+if [[ "$OLD_BIN_DIR" != "$BIN_DIR" && -e "$BIN_DIR/.remctl-install-manifest.json" ]]; then retire_old_layout "$BIN_DIR"; fi
+# Commands moved to a different folder that somebody chose: retire the old links, if
+# they're RemCTL's. Compare the folders themselves, so another spelling of the same
+# folder (a trailing slash, a link, different case on a case-insensitive disk) isn't a move.
+if [[ -n "$PREVIOUS_BIN_DIR" && "$PREVIOUS_BIN_DIR" != "$OLD_BIN_DIR" && ! "$PREVIOUS_BIN_DIR" -ef "$BIN_DIR" &&
+      -L "$PREVIOUS_BIN_DIR/remctl" && "$(readlink "$PREVIOUS_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]; then
     add_pair "" "$PREVIOUS_BIN_DIR/remctl"
     for name in rctl reminders; do
         if [[ -L "$PREVIOUS_BIN_DIR/$name" && "$(readlink "$PREVIOUS_BIN_DIR/$name")" == "remctl" ]]; then add_pair "" "$PREVIOUS_BIN_DIR/$name"; fi
     done
+    # The links an earlier move left in ~/bin follow the commands.
+    if [[ "$PREFIX" == "$HOME" && ! "$HOME_BIN" -ef "$BIN_DIR" && ! "$HOME_BIN" -ef "$PREVIOUS_BIN_DIR" ]]; then
+        for name in remctl rctl reminders; do
+            if [[ -L "$HOME_BIN/$name" && "$(readlink "$HOME_BIN/$name")" == "$PREVIOUS_BIN_DIR/remctl" ]]; then link_from_home_bin "$name"; fi
+        done
+    fi
 fi
 # A stale backup is unresolved recovery state; find it before stopping anything.
 # That includes old commands-folder files an interrupted install already moved aside.
 while IFS= read -r -d '' source && IFS= read -r -d '' destination; do
     assert_no_backup "$destination"
 done < "$PAIRS"
-for item in "${CLIENT_ITEMS[@]}" .remctl-install-manifest.json; do assert_no_backup "$BIN_DIR/$item"; done
+for item in "${CLIENT_ITEMS[@]}" .remctl-install-manifest.json; do assert_no_backup "$BIN_DIR/$item"; assert_no_backup "$OLD_BIN_DIR/$item"; done
 
 if [[ "$DRY_RUN" == "1" ]]; then
     echo -e "${GREEN}Dry run complete.${RESET} The app built and passed strict signature verification."
@@ -1236,8 +1379,12 @@ with open(journal_path,"x",encoding="utf-8") as journal:
         journal.write(json.dumps(entry,sort_keys=True)+"\n"); journal.flush(); os.fsync(journal.fileno())
 for index,((source,destination),entry) in enumerate(zip(pairs,entries),1):
     if entry["existed"]: os.replace(destination,entry["backup"])
-    if source: os.replace(source,destination)
-    if fail_at and index == fail_at: raise OSError("injected publish failure")
+    if source and os.path.islink(source):
+        # A command. Its folder can be on another disk, where a rename would fail.
+        target=os.readlink(source); os.unlink(source); os.symlink(target,destination)
+    elif source: os.replace(source,destination)
+    # A negative number counts from the last pair, however many a generation has.
+    if fail_at and index == (fail_at if fail_at > 0 else len(pairs)+1+fail_at): raise OSError("injected publish failure")
 PY
 
 if [[ "$CAPABILITY_SIMULATION" != "1" ]]; then
@@ -1246,17 +1393,20 @@ if [[ "$CAPABILITY_SIMULATION" != "1" ]]; then
     "$LSREGISTER" -f "$APP_PATH" >/dev/null || fail "LaunchServices could not register the capability host; restoring the previous generation."
     bootstrap_job "$AGENT_PATH" || fail "launchd did not accept the new capability host after bounded retries; restoring the previous generation."
     wait_for_transport || fail "The new capability host did not become ready; restoring the previous generation."
-elif [[ "${REMCTL_TEST_HOST_WAIT:-0}" == "1" ]]; then
-    # A test closes the Terminal window here, where a real install waits for the host.
-    # The waiting process prints, so the window can't close before it starts.
-    /bin/sh -c 'echo "Starting and verifying capability host (test wait)..."; exec sleep 30'
 fi
+test_wait host
 
 # Commit only after transport health. Until here the EXIT trap can restore every
 # file. From this point the new service is authoritative; backup cleanup is
 # best-effort so a cleanup error cannot trigger a partial rollback.
-TRANSACTION_ACTIVE=0
-if ! "$CAPABILITY_PYTHON" -B -I -S - "$JOURNAL" <<'PY'
+# These last steps take a moment and must not stop halfway: a leftover backup
+# blocks the next install, and the service for other devices would stay off. So
+# Ctrl-C, TERM, and a closing window wait. Output goes to a file, because Python
+# doesn't start once the window it would print to is gone.
+trap '' HUP INT TERM
+TRANSACTION_ACTIVE=0; COMMITTED=1
+test_wait commit
+if ! "$CAPABILITY_PYTHON" -B -I -S - "$JOURNAL" >"$BUILD_STAGE/commit.log" 2>&1 <<'PY'
 import json, os, shutil, sys
 for line in open(sys.argv[1],encoding="utf-8"):
     backup=json.loads(line)["backup"]
@@ -1264,20 +1414,22 @@ for line in open(sys.argv[1],encoding="utf-8"):
     elif os.path.lexists(backup): os.unlink(backup)
 PY
 then
+    cat "$BUILD_STAGE/commit.log" >&2
     echo -e "${YELLOW}The new generation is active, but old transaction backups could not be removed. Resolve the reported *.remctl-transaction-backup files before reinstalling.${RESET}" >&2
 fi
 SERVICE_QUIESCED=0
 # Python's caches and the empty folders a pre-2.7.3 install left in the commands folder.
 for module in remctl_runtime remctl_images remctl_serialization remctl_smart_lists remctl_broker remctl_capability_policy remctl_capabilities remctl_mcp remctl_events remctl_workspace remctl_plugin; do
-    rm -f -- "$BIN_DIR/__pycache__/${module}.cpython-"*.pyc 2>/dev/null || true
+    rm -f -- "$BIN_DIR/__pycache__/${module}.cpython-"*.pyc "$OLD_BIN_DIR/__pycache__/${module}.cpython-"*.pyc 2>/dev/null || true
 done
-rmdir -- "$BIN_DIR/__pycache__" "$BIN_DIR/completions" 2>/dev/null || true
+for folder in "$BIN_DIR" "$OLD_BIN_DIR"; do rmdir -- "$folder/__pycache__" "$folder/completions" 2>/dev/null || true; done
 
 # The HTTP process imports the client modules once, and launchd reads its file only
 # when it loads the service. Reload an already-running endpoint after publishing, or
 # it will keep the previous runtime and settings.
 if [[ "$CAPABILITY_SIMULATION" != "1" ]]; then
-    if ! "$CAPABILITY_PYTHON" -B -I -S - "$CLIENT_DIR" <<'PY'
+    reload_ok=1
+    "$CAPABILITY_PYTHON" -B -I -S - "$CLIENT_DIR" >"$BUILD_STAGE/reload.log" 2>&1 <<'PY' || reload_ok=0
 import sys, time
 sys.path.insert(0, sys.argv[1])
 import remctl_mcp
@@ -1296,10 +1448,13 @@ if before["loaded"]:
     else:
         raise SystemExit("The MCP HTTP endpoint did not become healthy after reloading.")
 PY
-    then
+    cat "$BUILD_STAGE/reload.log"
+    if [[ "$reload_ok" != "1" ]]; then
         fail "The new RemCTL generation is installed, but the MCP HTTP endpoint did not reload. Check '$BIN_DIR/remctl mcp status' before using it."
     fi
 fi
+
+arm_traps
 
 if [[ "$BOOTSTRAP" == "1" || "$COMPLETION_SHELL" != "none" ]]; then
     setup_shell="$COMPLETION_SHELL"
@@ -1310,8 +1465,9 @@ if [[ "$BOOTSTRAP" == "1" || "$COMPLETION_SHELL" != "none" ]]; then
     fi
 fi
 if [[ "$COMPLETION_SHELL" != "none" ]]; then
-    PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/rctl" setup --shell "$COMPLETION_SHELL" >/dev/null 2>&1 || true
-    PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/reminders" setup --shell "$COMPLETION_SHELL" >/dev/null 2>&1 || true
+    for name in ${SHORT_NAMES[@]+"${SHORT_NAMES[@]}"}; do
+        PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/$name" setup --shell "$COMPLETION_SHELL" >/dev/null 2>&1 || true
+    done
 fi
 if [[ "$RUN_DOCTOR" == "1" ]]; then
     PYTHONDONTWRITEBYTECODE=1 "$CAPABILITY_PYTHON" "$BIN_DIR/remctl" doctor || echo -e "${YELLOW}Doctor found setup issues. Resolve the reported checks, then rerun '$BIN_DIR/remctl doctor --for-agent'.${RESET}"
@@ -1332,12 +1488,15 @@ else
 fi
 echo -e "${DIM}Use '$BIN_DIR/remctl permissions full-disk-access' only to reopen or repair the exact-host Full Disk Access guide.${RESET}"
 echo -e "${DIM}Connect AI apps: '$BIN_DIR/remctl onboard' offers it, or run '$BIN_DIR/remctl mcp install' (Claude Code, Codex, Claude Desktop/Cowork, Antigravity) any time.${RESET}"
+if [[ "$OLD_BIN_DIR" != "$BIN_DIR" ]]; then
+    echo "RemCTL's commands moved from $OLD_BIN_DIR to $BIN_DIR. The old paths still work, so you don't have to change anything."
+fi
 if [[ "$OLD_LAYOUT_RETIRED" == "1" ]]; then
-    echo -e "${YELLOW}RemCTL's files moved out of $BIN_DIR. Quit and reopen Claude Desktop, Codex, and any Claude Code sessions that were open during this upgrade; until then, RemCTL's reminder cards won't load there.${RESET}"
+    echo -e "${YELLOW}RemCTL's files moved out of $OLD_BIN_DIR. Quit and reopen Claude Desktop, Codex, and any Claude Code sessions that were open during this upgrade; until then, RemCTL's reminder cards won't load there.${RESET}"
 fi
 
 # Terminal finds remctl only if the commands folder is on PATH, and a new Mac's
-# PATH doesn't have ~/bin. Guided setup asks before it edits the login shell's
+# PATH doesn't have ~/.local/bin. Guided setup asks before it edits the login shell's
 # profile. The rules are in remctl_runtime.terminal_path, which doctor and
 # onboard use too. A checkout uses its own copy, because --release can install
 # a RemCTL from before 2.10.5, which has none.
@@ -1363,9 +1522,9 @@ elif missing:
         raise SystemExit(f"Could not add {path.folder} to PATH: {error}")
     print(f"Added {path.folder} to PATH in {path.profile_name}.")
 elif path.on_path:
-    print(f"{path.folder} is already on PATH.")
+    print("Terminal already finds remctl.")
 elif path.in_profile:
-    print(f"{path.profile_name} already adds {path.folder} to PATH.")
+    print(f"{path.profile_name} already lets Terminal find remctl.")
 else:
     raise SystemExit(f"Could not add {path.folder} to PATH for this shell; add it yourself.")
 PY

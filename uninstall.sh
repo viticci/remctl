@@ -16,7 +16,8 @@ Options:
 
 PREFIX, REMCTL_BIN_DIR, REMCTL_APP_DIR, and REMCTL_LAUNCH_AGENT_DIR select
 the same destinations as install.sh. Without them, the uninstaller finds the
-installed RemCTL from its LaunchAgent. A PATH line that install.sh added to your
+installed RemCTL from its LaunchAgent. The links an upgrade left in ~/bin go too.
+A PATH line that install.sh added to your
 shell's profile is removed too, unless the commands folder holds other commands.
 Full Disk Access, Reminders, and Automation
 grants for the signed RemCTL Capability Host are left unchanged.
@@ -130,14 +131,16 @@ if [[ -f "$CLIENT_MANIFEST" && ! -L "$CLIENT_MANIFEST" ]]; then
 fi
 [[ "$RECORDED_BIN_DIR" == /* && "$RECORDED_BIN_DIR" != *$'\n'* ]] || RECORDED_BIN_DIR=""
 
-if [[ "$SKIP_LAUNCHSERVICES" == "1" && "$PREFIX" == "$HOME" ]]; then
+# HOME may be a test's own folder; the account's real home never qualifies.
+if [[ "$SKIP_LAUNCHSERVICES" == "1" && "$PREFIX" -ef "$(eval "echo ~$(id -un)")" ]]; then
     fail "REMCTL_SKIP_LAUNCHSERVICES is allowed only with a non-home PREFIX."
 fi
 if [[ "$SKIP_LAUNCHSERVICES" == "1" ]]; then
-    if ! /usr/bin/python3 -I -S - "$PREFIX" "$LAUNCH_AGENT_DIR" "$HOME" <<'PYTHON'
+    if ! /usr/bin/python3 -I -S - "$PREFIX" "$LAUNCH_AGENT_DIR" <<'PYTHON'
 import os, pwd, sys
-prefix, agent, home = [os.path.realpath(path) for path in sys.argv[1:]]
-login_directory = os.path.realpath(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, "Library/LaunchAgents"))
+prefix, agent = [os.path.realpath(path) for path in sys.argv[1:]]
+home = os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir)
+login_directory = os.path.realpath(os.path.join(home, "Library/LaunchAgents"))
 valid = prefix != home and agent != prefix and agent != login_directory and os.path.commonpath([prefix, agent]) == prefix
 raise SystemExit(0 if valid else 1)
 PYTHON
@@ -534,6 +537,14 @@ done
 if [[ "$CLIENT_OWNED" == "1" ]]; then
     echo -e "${BLUE}→${RESET} Checking $CLIENT_DIR"
     if [[ -n "$RECORDED_BIN_DIR" ]]; then REMOVED_BIN_DIRS+=("$RECORDED_BIN_DIR"); fi
+    # The links in ~/bin that lead to those commands (2.12.0 and later).
+    if [[ -n "$RECORDED_BIN_DIR" && ! "$HOME/bin" -ef "$RECORDED_BIN_DIR" ]]; then
+        old_links=0
+        for name in remctl rctl reminders; do
+            if [[ -L "$HOME/bin/$name" && "$(readlink "$HOME/bin/$name")" == "$RECORDED_BIN_DIR/remctl" ]]; then remove_file "$HOME/bin/$name"; old_links=1; fi
+        done
+        if [[ "$old_links" == "1" ]]; then REMOVED_BIN_DIRS+=("$HOME/bin"); fi
+    fi
     # The commands' links, only where they still point at this install.
     if [[ -n "$RECORDED_BIN_DIR" && -L "$RECORDED_BIN_DIR/remctl" && "$(readlink "$RECORDED_BIN_DIR/remctl")" == "$CLIENT_DIR/remctl" ]]; then
         remove_file "$RECORDED_BIN_DIR/remctl"
