@@ -1263,6 +1263,46 @@ class RegistrationTests(unittest.TestCase):
         self.assertIn(f"  remctl:\n    command: {json.dumps(command)}\n    args: {json.dumps(args)}\n", snippets["hermes"])
         self.assertEqual(remctl_mcp._shell_quote("it's"), "'it'\\''s'")
 
+    def test_toml_snippets_keep_unusual_paths(self):
+        import tomllib
+
+        for folder in ('Jean "JJ"', "line\\nbreak", "\U0001f4f7", "Città", "del\x7f"):
+            cli = Path("/Users/x") / folder / "remctl"
+            with self.subTest(folder=folder):
+                snippets = remctl_mcp.config_snippets(cli)
+                for name, (command, args) in {
+                    "toml": remctl_mcp.server_command(cli),
+                    "project-toml": remctl_mcp.project_server_command(cli),
+                }.items():
+                    self.assertEqual(tomllib.loads(snippets[name])["mcp_servers"]["remctl"], {"command": command, "args": args})
+
+    def test_codex_server_is_found_however_its_table_is_written(self):
+        plugin = '[plugins."remctl@remctl-local"]\nenabled = true\n'
+        body = '\ncommand = "/x/remctl"\nargs = ["mcp", "serve"]\n'
+        cases = {
+            "[mcp_servers.remctl]": True,
+            '[mcp_servers."remctl"]': True,
+            "[mcp_servers.'remctl']": True,
+            "[ mcp_servers . remctl ]": True,
+            "[mcp_servers.other]": False,
+            "# [mcp_servers.remctl]\n[mcp_servers.other]": False,
+        }
+        for header, expected in cases.items():
+            with self.subTest(header=header), tempfile.TemporaryDirectory() as tmp, \
+                 mock.patch.object(remctl_mcp, "remove_codex", return_value={"ok": True}) as remove:
+                codex, missing = Path(tmp) / "config.toml", Path(tmp) / "missing.json"
+                codex.write_text(plugin + header + body, encoding="utf-8")
+                entry = next(e for e in remctl_mcp.registration_status(
+                    claude_config=missing, codex_config=codex, desktop_config=missing,
+                    antigravity_config=missing, claude_settings=missing) if e["client"] == "codex")
+                self.assertEqual(entry["configured"], expected)
+                self.assertEqual(entry.get("staleReason"), "duplicate" if expected else None)
+                remctl_mcp.install_codex(Path("/x/remctl"), config_path=codex)
+                self.assertEqual(remove.called, expected)
+                # Python 3.10 has no TOML parser, so there the header alone has to be enough.
+                with mock.patch.object(remctl_mcp, "_codex_config", return_value=None):
+                    self.assertEqual(remctl_mcp._toml_has_server(header + body), expected)
+
     def test_bundle_contains_manifest_launcher_and_icon(self):
         with tempfile.TemporaryDirectory() as tmp:
             icon = Path(tmp) / "icon.png"

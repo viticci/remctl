@@ -2694,7 +2694,15 @@ def remove_antigravity(*, config_path: Path | None = None) -> dict[str, Any]:
 
 
 def _toml_has_server(text: str) -> bool:
-    return re.search(r"^\s*\[mcp_servers\." + re.escape(SERVER_NAME) + r"\]", text, re.MULTILINE) is not None
+    """Whether Codex's config.toml has its own RemCTL server, however the table is written."""
+
+    data = _codex_config(text)
+    if data is not None:
+        servers = data.get("mcp_servers")
+        return isinstance(servers, dict) and SERVER_NAME in servers
+    # No parser (Python 3.10), or a file that doesn't parse: look for the table's header.
+    table, server = (rf"""(?:{name}|"{name}"|'{name}')""" for name in ("mcp_servers", re.escape(SERVER_NAME)))
+    return re.search(rf"^\s*\[\s*{table}\s*\.\s*{server}\s*\]", text, re.MULTILINE) is not None
 
 
 def _codex_config(text: str) -> dict[str, Any] | None:
@@ -2949,8 +2957,14 @@ def registration_status(cli_path: Path | None = None, *, claude_config: Path | N
     return entries
 
 
+def _toml_value(value: Any) -> str:
+    """A string or list of strings as TOML, which rejects JSON's surrogate escapes and a raw DEL."""
+
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
 def _toml_snippet(command: str, args: list[str]) -> str:
-    return f"[mcp_servers.{SERVER_NAME}]\ncommand = {json.dumps(command)}\nargs = {json.dumps(args)}\n"
+    return f"[mcp_servers.{SERVER_NAME}]\ncommand = {_toml_value(command)}\nargs = {_toml_value(args)}\n"
 
 
 def config_snippets(cli_path: Path, *, public_cli: Path | None = None) -> dict[str, str]:

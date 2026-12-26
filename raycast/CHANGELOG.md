@@ -1,5 +1,10 @@
 # RemCTL for Raycast Changelog
 
+## [Completed Reminders and Large Libraries] - {PR_MERGE_DATE}
+
+- The completed view and Raycast AI now show the reminders you completed most recently. They used to show the oldest ones in a large library. This needs RemCTL 2.11.2.
+- Libraries with more than 10,000 active reminders load in full. The rest used to be left out without a warning.
+
 ## [New Icon] - {PR_MERGE_DATE}
 
 - A new pixel icon that matches RemCTL's other apps.

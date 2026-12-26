@@ -5,6 +5,24 @@ export function isReminder(value: any): boolean {
   return !!value && typeof value.id === "number" && typeof value.title === "string" && typeof value.completed === "boolean";
 }
 
+const record = (value: unknown): value is D => !!value && typeof value === "object" && !Array.isArray(value);
+const strings = (value: unknown) => value === undefined || (Array.isArray(value) && value.every((item) => typeof item === "string"));
+
+// Whether the visual Smart List editor can show a filter. RemCTL accepts filters without
+// an include or exclude list, which means none. Anything else needs the JSON editor.
+export function visualFilter(filter: unknown): boolean {
+  if (!record(filter)) return false;
+  const shows: Record<string, (value: any) => boolean> = {
+    priorities: (value) => Array.isArray(value) && strings(value),
+    hashtags: (value) => record(value) && (!("hashtags" in value) || (record(value.hashtags) && strings(value.hashtags.include) && strings(value.hashtags.exclude))),
+    date: (value) => record(value) && (!("relativeRange" in value) || record(value.relativeRange)) && (!("dateRange" in value) || (Array.isArray(value.dateRange) && strings(value.dateRange))),
+    time: record,
+    lists: (value) => record(value) && strings(value.include) && strings(value.exclude),
+    location: record,
+  };
+  return Object.entries(filter).every(([key, value]) => shows[key]?.(value) ?? true);
+}
+
 // Keep children beside a loaded parent. A filtered-out parent never hides a match.
 export function arrangeReminders(items: D[], collapsed: number[] = []): D[] {
   const byId = new Map(items.map((item) => [item.id, item]));

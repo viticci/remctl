@@ -308,6 +308,49 @@ class DesktopPluginTests(unittest.TestCase):
         self.assertEqual([item["id"] for item in value["items"]], [1])
         self.assertEqual(value["counts"]["today"], 1)
 
+    def workspace_page(self, rows, **request):
+        api = {
+            "q_all_lists": lambda db: [{"id": 1, "title": "Demo", "objectUUID": "list-id"}],
+            "list_to_dict": lambda row: row, "q_sections": lambda db: [],
+            "q_section_memberships": lambda db, identifier: {}, "search_fold": lambda value: value,
+            "q_smart_lists": lambda db: [], "q_reminders": lambda db, **kwargs: list(rows),
+            "row_shown_date": lambda row: None, "ts": lambda value: None,
+            "q_list_reminder_order": lambda db, identifier: ["rem-7", "rem-3"],
+            "sort_reminder_rows_by_identifier_order": lambda rows, order: sorted(
+                rows, key=lambda r: order.index(r["ZCKIDENTIFIER"]) if r["ZCKIDENTIFIER"] in order else 99),
+            "reminders_to_dicts": lambda rows, *args: [{"id": r["Z_PK"]} for r in rows],
+            "hydrate_reminder_detail": lambda *args: None,
+        }
+        with patch("remctl_workspace.rich_link_rows", return_value=[]):
+            return _read(None, request, api, "query")
+
+    def test_completed_sort_puts_the_newest_completion_on_the_first_page(self):
+        # Shuffled IDs: 37 * n mod 101 visits each of 1-101 once. The last two share a date.
+        order = [37 * n % 101 or 101 for n in range(1, 102)]
+        dates = {pk: float(min(n, 100)) for n, pk in enumerate(order)}
+        rows = [{"Z_PK": pk, "ZCKIDENTIFIER": f"rem-{pk}", "ZLIST": 1, "ZCOMPLETED": True, "ZFLAGGED": 0,
+                 "ZCOMPLETIONDATE": dates[pk]} for pk in range(1, 102)]
+        rows[4]["ZCOMPLETIONDATE"] = None
+        for scope in ({}, {"listId": 1}):
+            with self.subTest(scope=scope):
+                first = self.workspace_page(rows, view="completed", sort="completed", limit=100, **scope)
+                last = self.workspace_page(rows, view="completed", sort="completed", limit=100, offset=100, **scope)
+                ids = [item["id"] for item in first["items"]]
+                self.assertEqual(ids[:3], [*sorted(order[-2:], reverse=True), order[-3]])
+                self.assertEqual([item["id"] for item in last["items"]], [5])
+                self.assertEqual(len(set(ids) | {5}), 101)
+        # Without that sort, a list keeps the order it has in Reminders.
+        manual = self.workspace_page(rows, view="completed", listId=1, limit=3)
+        self.assertEqual([item["id"] for item in manual["items"]], [7, 3, 1])
+
+    def test_page_size_must_be_positive_but_the_offset_can_be_zero(self):
+        rows = [{"Z_PK": pk, "ZCKIDENTIFIER": f"rem-{pk}", "ZLIST": 1, "ZCOMPLETED": False, "ZFLAGGED": 0}
+                for pk in range(1, 102)]
+        with self.assertRaisesRegex(ValueError, "Invalid page boundary"):
+            self.workspace_page(rows, view="all", limit=0, offset=42)
+        self.assertEqual(self.workspace_page(rows, view="all", limit=1, offset=42)["nextOffset"], 43)
+        self.assertEqual(self.workspace_page(rows, view="all", limit=1, offset=0)["nextOffset"], 1)
+
     def test_saved_link_resource_resolves_only_the_selected_reminder_link(self):
         self.executor.stdout = json.dumps({"url":"https://example.com", "title":"Saved title", "image":{"mimeType":"image/png", "data":"eA=="}})
         response = self.server.plugin.resource("remctl://reminder/demo-uuid/link/2", None)

@@ -61,6 +61,24 @@ assert.equal(parseRoute('/list/abc'),null);
 assert.equal(parseRoute('/'),null);
 assert.equal(routePath({view:'search'}),null);
 assert.equal(workspaceLink('/list/12'),'codex://plugins/remctl@remctl-local/app/open_workspace?path=%2Flist%2F12');
+// The visual Smart List editor. An exclusion-only tag filter is valid, and must open and survive mode switches.
+const editorBundle=await build({stdin:{contents:"export {SmartListEditor} from './power'; export {visualFilter} from './reminder-helpers'; export {createElement} from 'react'; export {renderToStaticMarkup} from 'react-dom/server';",resolveDir:new URL('./src',import.meta.url).pathname,loader:'ts'},bundle:true,write:false,format:'cjs',platform:'node',loader:{'.png':'dataurl','.svg':'dataurl'}});
+const editor={exports:{}};
+new Function('module','exports','require',editorBundle.outputFiles[0].text)(editor,editor.exports,(await import('node:module')).createRequire(import.meta.url));
+const {SmartListEditor,visualFilter,createElement,renderToStaticMarkup}=editor.exports;
+const openEditor=filterJSON=>renderToStaticMarkup(createElement(SmartListEditor,{item:{id:1,name:'Demo',filterJSON},lists:[{id:1,title:'Home',objectUUID:'HOME'}],symbols:{},save(){}}));
+const excluded=tags=>({hashtags:{hashtags:{operation:'or',...tags}}});
+for (const filter of [excluded({exclude:['work']}),excluded({include:['home'],exclude:['work']}),excluded({include:['home']}),{operation:'or',flagged:true,priorities:['high']},{date:{today:true}},{date:{dateRange:['2026-01-01','2026-02-01']}},{lists:{exclude:['HOME']}},{location:{vehicle:'connected'}},{time:{morning:''}}]) {
+  assert.equal(visualFilter(filter),true,JSON.stringify(filter));
+  assert.match(openEditor(filter),/filter-rows/);
+}
+assert.match(openEditor(excluded({exclude:['work']})),/Exclude tags · 1.*#work/);
+// Filters the rows can't show open as JSON, with nothing dropped.
+for (const filter of [{hashtags:{hashtags:['legacy']}},{priorities:1},{date:null},{lists:{include:'HOME'}}]) {
+  assert.equal(visualFilter(filter),false,JSON.stringify(filter));
+  assert.match(openEditor(filter),/class="filter-json"/);
+}
+for (const value of [null,[],'text',3]) assert.equal(visualFilter(value),false);
 console.log('Interaction contracts passed: hierarchy, collapse, range selection, calendar time preservation, recurrence fidelity, workspace links.');
 const {execFileSync}=await import('node:child_process');
 const {OpenAIFormSchema,OpenAISettingsReadResultSchema,OpenAIUiToolMetadataSchema}=await import('@openai/mcp-extensions/server');

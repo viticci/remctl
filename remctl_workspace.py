@@ -15,10 +15,10 @@ def revision(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()[:24]
 
 
-def _integer(value, default, maximum):
+def _integer(value, default, maximum, minimum=0):
     if value is None:
         return default
-    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= maximum:
+    if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
         raise ValueError("Invalid page boundary")
     return value
 
@@ -132,7 +132,8 @@ def _read(db, request, api, operation):
             item.pop("revision", None)
         return {"items": items, "lists": lists}
 
-    limit = _integer(request.get("limit"), 100, 500)
+    # An empty page would point back at its own offset.
+    limit = _integer(request.get("limit"), 100, 500, minimum=1)
     offset = _integer(request.get("offset"), 0, 100000)
     view = request.get("view", "today")
     query = api["search_fold"](str(request.get("query", "")).strip())
@@ -248,6 +249,9 @@ def _read(db, request, api, operation):
         order = request.get("sort", "manual")
         if order == "manual" and list_id is not None:
             selected = api["sort_reminder_rows_by_identifier_order"](selected, api["q_list_reminder_order"](db, list_id))
+        elif order == "completed":
+            # Most recently completed first; the newer reminder wins a tie.
+            selected.sort(key=lambda row: (row["ZCOMPLETIONDATE"] or 0, row["Z_PK"]), reverse=True)
         elif order == "title":
             selected.sort(key=lambda row: str(row["ZTITLE"] or "").casefold())
         elif order == "priority":
