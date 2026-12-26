@@ -1301,9 +1301,10 @@ class RegistrationTests(unittest.TestCase):
                     claude_config=missing, codex_config=codex, desktop_config=missing,
                     antigravity_config=missing, claude_settings=missing) if e["client"] == "codex")
                 self.assertEqual(entry["configured"], expected)
-                self.assertEqual(entry.get("staleReason"), "duplicate" if expected else None)
-                remctl_mcp.install_codex(Path("/x/remctl"), config_path=codex)
-                self.assertEqual(remove.called, expected)
+                if sys.version_info >= (3, 11):  # Finding the plugin takes a TOML parser.
+                    self.assertEqual(entry.get("staleReason"), "duplicate" if expected else None)
+                    remctl_mcp.install_codex(Path("/x/remctl"), config_path=codex)
+                    self.assertEqual(remove.called, expected)
                 # Python 3.10 has no TOML parser, so there the header alone has to be enough.
                 with mock.patch.object(remctl_mcp, "_codex_config", return_value=None):
                     self.assertEqual(remctl_mcp._toml_has_server(header + body), expected)
@@ -2003,6 +2004,33 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
                 self.assertTrue(result["ok"], result)
                 self.assertEqual(calls, expected)
 
+    def test_an_upgrade_loads_the_http_agent_file_again_unless_launchd_would_refuse_it(self):
+        label = remctl_mcp.HTTP_AGENT_LABEL
+        reload, restart = ["print-disabled", "bootout", "print", "bootstrap"], ["print-disabled", "kickstart"]
+        cases = (
+            ("enabled", True, f'"{label}" => enabled', reload),
+            ("never listed", True, "", reload),
+            ("disabled", True, f'"{label}" => disabled', restart),
+            ("no file", False, "", restart),
+        )
+        for name, has_file, disabled, expected in cases:
+            calls = []
+
+            def launchd(argv, **kwargs):
+                calls.append(argv[1])
+                if argv[1] == "print":
+                    return subprocess.CompletedProcess(argv, 113, "", "Could not find service")
+                return subprocess.CompletedProcess(argv, 0, disabled if argv[1] == "print-disabled" else "", "")
+
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp:
+                plist = Path(tmp) / "agent.plist"
+                if has_file:
+                    plist.write_bytes(b"as published")
+                with mock.patch.object(remctl_mcp, "http_agent_plist_path", return_value=plist):
+                    self.assertTrue(remctl_mcp.reload_http_agent(runner=launchd))
+                self.assertEqual(calls, expected)
+                self.assertEqual(plist.read_bytes() if has_file else b"", b"as published" if has_file else b"")
+
     def test_http_agent_plist_and_remote_snippets(self):
         plist = remctl_mcp.http_agent_plist(Path("/Users/x/bin/remctl"))
         command, args = remctl_mcp.server_command(Path("/Users/x/bin/remctl"))
@@ -2010,6 +2038,7 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
         self.assertEqual(plist["ProgramArguments"], [command, *args, "--http"])
         self.assertEqual(args[-2:], ["mcp", "serve"])
         self.assertTrue(plist["KeepAlive"])
+        self.assertEqual(plist["ProcessType"], "Interactive")
         config = {"port": 7362, "token": "secret-token-value", "tailscale": {"hostname": "mac.example.ts.net", "path": "/remctl"}}
         self.assertEqual(remctl_mcp.tailscale_url(config), "https://mac.example.ts.net/remctl")
         snippets = remctl_mcp.remote_snippets(config)

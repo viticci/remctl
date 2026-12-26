@@ -825,6 +825,27 @@ PY
 chmod 644 "$STAGED_AGENT"
 plutil -lint "$STAGED_AGENT" >/dev/null
 
+# The service for other devices (`remctl mcp install tailscale`) keeps its own file,
+# and before 2.11.4 that file ran it as background work. Correct that one setting in
+# an existing file. It is published with everything else, so a failed upgrade puts
+# the old file back. Without a file there is nothing to do.
+HTTP_AGENT_PATH="$LAUNCH_AGENT_DIR/net.macstories.remctl.mcp-http.plist"
+STAGED_HTTP_AGENT="$AGENT_STAGE/net.macstories.remctl.mcp-http.plist"
+"$CAPABILITY_PYTHON" -B -I -S - "$HTTP_AGENT_PATH" "$STAGED_HTTP_AGENT" <<'PY'
+import os, plistlib, stat, sys
+path,output=sys.argv[1:]
+try:
+    details=os.lstat(path)
+    if not stat.S_ISREG(details.st_mode) or details.st_uid != os.getuid(): raise SystemExit(0)
+    with open(path,"rb") as handle: value=plistlib.load(handle)
+    ours=value["Label"] == "net.macstories.remctl.mcp-http" and value["ProgramArguments"][-3:] == ["mcp","serve","--http"]
+except Exception: raise SystemExit(0)  # Unreadable, or not a file RemCTL wrote: leave it alone.
+if not ours or value.get("ProcessType") == "Interactive": raise SystemExit(0)
+value["ProcessType"]="Interactive"
+with open(output,"xb") as handle: plistlib.dump(value,handle)
+os.chmod(output,stat.S_IMODE(details.st_mode))
+PY
+
 installed_agent_owned() {
     local path="${1:-$AGENT_PATH}"
     [[ -f "$path" && ! -L "$path" ]] || return 1
@@ -834,7 +855,8 @@ path,label,host,socket=sys.argv[1:]
 try:
     with open(path,"rb") as handle: value=plistlib.load(handle)
 except (OSError, plistlib.InvalidFileException): raise SystemExit(1)
-valid = value == {
+# Before 2.11.4 the file had no ProcessType.
+valid = isinstance(value, dict) and value.pop("ProcessType", "Interactive") == "Interactive" and value == {
     "Label": label,
     "ProgramArguments": [host,"--run-capability-host","--socket",socket],
     "RunAtLoad": True, "KeepAlive": True, "LimitLoadToSessionType": "Aqua",
@@ -1101,7 +1123,7 @@ if [[ "$AGENT_PATH" != "$LEGACY_AGENT_PATH" && -d "$APP_PATH" &&
         OLD_AGENT_PATH="$LEGACY_AGENT_PATH"
     fi
 fi
-assert_no_backup "$APP_PATH"; assert_no_backup "$AGENT_PATH"; assert_no_backup "$OLD_AGENT_PATH"
+assert_no_backup "$APP_PATH"; assert_no_backup "$AGENT_PATH"; assert_no_backup "$OLD_AGENT_PATH"; assert_no_backup "$HTTP_AGENT_PATH"
 # Every path this generation publishes, replaces, or retires, as source and
 # destination. An empty source removes the destination; it stays in the
 # journal, so a failed install restores it.
@@ -1109,6 +1131,7 @@ PAIRS="$BUILD_STAGE/publish-pairs"; : > "$PAIRS"
 add_pair() { printf '%s\0%s\0' "$1" "$2" >> "$PAIRS"; }
 add_pair "$STAGED_APP" "$APP_PATH"; add_pair "$STAGED_AGENT" "$AGENT_PATH"
 if [[ "$OLD_AGENT_PATH" != "$AGENT_PATH" ]]; then add_pair "" "$OLD_AGENT_PATH"; fi
+if [[ -f "$STAGED_HTTP_AGENT" ]]; then add_pair "$STAGED_HTTP_AGENT" "$HTTP_AGENT_PATH"; fi
 CLIENT_ITEMS=(
     remctl remctl_runtime.py remctl_images.py remctl_serialization.py remctl_smart_lists.py
     remctl_broker.py remctl_capability_policy.py remctl_capabilities.py remctl_mcp.py remctl_events.py remctl_workspace.py remctl_plugin.py remctl_mcp_widget.html remctl_workspace.html
@@ -1246,8 +1269,9 @@ for module in remctl_runtime remctl_images remctl_serialization remctl_smart_lis
 done
 rmdir -- "$BIN_DIR/__pycache__" "$BIN_DIR/completions" 2>/dev/null || true
 
-# The HTTP process imports the client modules once. Reload an already-running
-# endpoint after publishing, or it will keep serving the previous runtime.
+# The HTTP process imports the client modules once, and launchd reads its file only
+# when it loads the service. Reload an already-running endpoint after publishing, or
+# it will keep the previous runtime and settings.
 if [[ "$CAPABILITY_SIMULATION" != "1" ]]; then
     if ! "$CAPABILITY_PYTHON" -B -I -S - "$CLIENT_DIR" <<'PY'
 import sys, time
@@ -1256,7 +1280,7 @@ import remctl_mcp
 before = remctl_mcp.http_agent_status()
 if before["loaded"]:
     config = remctl_mcp.load_http_config()
-    if config is None or not remctl_mcp.restart_http_agent():
+    if config is None or not remctl_mcp.reload_http_agent():
         raise SystemExit("Could not reload the active MCP HTTP endpoint.")
     deadline = time.monotonic() + 25
     while time.monotonic() < deadline:

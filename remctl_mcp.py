@@ -3521,7 +3521,8 @@ def http_agent_plist(cli_path: Path) -> dict[str, Any]:
         "RunAtLoad": True,
         "KeepAlive": True,
         "LimitLoadToSessionType": "Aqua",
-        "ProcessType": "Background",
+        # Someone is waiting for every request, so it can't run as background work.
+        "ProcessType": "Interactive",
         "EnvironmentVariables": {"NO_COLOR": "1", "PATH": "/usr/local/bin:/usr/bin:/bin"},
         "StandardOutPath": str(http_agent_log_path()),
         "StandardErrorPath": str(http_agent_log_path()),
@@ -3552,7 +3553,7 @@ def http_agent_status(*, runner: Callable[..., Any] | None = None) -> dict[str, 
     return status
 
 
-def _wait_for_http_agent_exit(domain: str, *, runner: Callable[..., Any] | None = None, timeout: float = 10.0) -> None:
+def _wait_for_http_agent_exit(domain: str, *, runner: Callable[..., Any] | None = None, timeout: float = 30.0) -> None:
     """Wait until launchd has removed the agent after a bootout.
 
     `launchctl bootout` returns while launchd is still stopping the job. A
@@ -3573,6 +3574,12 @@ def install_http_agent(cli_path: Path, *, runner: Callable[..., Any] | None = No
     http_agent_log_path().parent.mkdir(parents=True, exist_ok=True)
     plist.write_bytes(plistlib.dumps(http_agent_plist(cli_path)))
     plist.chmod(0o644)
+    return _load_http_agent(plist, runner=runner)
+
+
+def _load_http_agent(plist: Path, *, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """Stop the endpoint if it runs, then start it from this LaunchAgent file."""
+
     domain = f"gui/{os.getuid()}"
     _launchctl("bootout", f"{domain}/{HTTP_AGENT_LABEL}", runner=runner)
     _wait_for_http_agent_exit(domain, runner=runner)
@@ -3587,6 +3594,21 @@ def install_http_agent(cli_path: Path, *, runner: Callable[..., Any] | None = No
         if restarted.returncode != 0:
             return {"ok": False, "error": (restarted.stderr or restarted.stdout).strip() or "launchctl kickstart failed", "plist": str(plist)}
     return {"ok": True, "plist": str(plist)}
+
+
+def reload_http_agent(*, runner: Callable[..., Any] | None = None) -> bool:
+    """Load the running endpoint again from its LaunchAgent file, for an upgrade that changed the file.
+
+    A plain restart keeps the settings launchd already has. It is still the right
+    choice when launchd wouldn't take the service back: its file is gone, or it was
+    disabled and only runs until the next login.
+    """
+
+    domain, plist = f"gui/{os.getuid()}", http_agent_plist_path()
+    disabled = _launchctl("print-disabled", domain, runner=runner).stdout
+    if not plist.is_file() or re.search(rf'"{re.escape(HTTP_AGENT_LABEL)}" => (disabled|true)', disabled):
+        return restart_http_agent(runner=runner)
+    return _load_http_agent(plist, runner=runner)["ok"]
 
 
 def remove_http_agent(*, runner: Callable[..., Any] | None = None, plist_path: Path | None = None) -> dict[str, Any]:

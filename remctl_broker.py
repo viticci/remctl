@@ -1011,6 +1011,7 @@ def _launch_agent_status() -> dict[str, Any]:
                 "ProgramArguments": [str(executable_path()), "--run-capability-host", "--socket", str(socket_path())],
                 "RunAtLoad": True,
                 "KeepAlive": True,
+                "ProcessType": "Interactive",
                 "LimitLoadToSessionType": "Aqua",
                 "Umask": 0o77,
                 "StandardOutPath": "/dev/null",

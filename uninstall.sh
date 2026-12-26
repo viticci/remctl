@@ -192,7 +192,8 @@ path, label, host, socket = sys.argv[1:]
 try:
     with open(path, "rb") as handle: value = plistlib.load(handle)
 except (OSError, ValueError, plistlib.InvalidFileException): raise SystemExit(1)
-valid = value == {
+# Before 2.11.4 the file had no ProcessType.
+valid = isinstance(value, dict) and value.pop("ProcessType", "Interactive") == "Interactive" and value == {
     "Label": label,
     "ProgramArguments": [host,"--run-capability-host","--socket",socket],
     "RunAtLoad": True, "KeepAlive": True, "LimitLoadToSessionType": "Aqua",

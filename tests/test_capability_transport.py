@@ -314,6 +314,17 @@ class CapabilityPlannerTests(unittest.TestCase):
                 self.assertEqual(remctl_broker.socket_path(), socket_path)
                 self.assertEqual(remctl_broker.launch_agent_path(), agent_path)
 
+    def test_status_accepts_the_launch_agent_this_version_installs(self):
+        template = (Path(__file__).resolve().parents[1] / "remctl-capability-host-launchagent.plist").read_text()
+        with tempfile.TemporaryDirectory() as tmp:
+            agent = Path(tmp) / "agent.plist"
+            agent.write_text(template.replace("__REMCTL_CAPABILITY_HOST__", "/x/host").replace("__REMCTL_CAPABILITY_HOST_SOCKET__", "/x/sock"))
+            with mock.patch.object(remctl_broker, "launch_agent_path", return_value=agent), \
+                 mock.patch.object(remctl_broker, "executable_path", return_value=Path("/x/host")), \
+                 mock.patch.object(remctl_broker, "socket_path", return_value=Path("/x/sock")), \
+                 mock.patch.object(remctl_broker.subprocess, "run", return_value=mock.Mock(returncode=0)):
+                self.assertTrue(remctl_broker._launch_agent_status()["contractValid"])
+
     def test_portable_app_under_custom_prefix_finds_socket_through_launch_agent(self):
         with tempfile.TemporaryDirectory() as temp_value:
             home = Path(temp_value).resolve()

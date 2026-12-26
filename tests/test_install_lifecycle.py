@@ -331,10 +331,11 @@ class InstallerLifecycleTests(unittest.TestCase):
         self.assertFalse(self.agent.exists())
         self.assertFalse(self.config.exists())
 
-    def test_launchagent_template_uses_standard_process_class(self) -> None:
+    def test_launchagent_template_runs_at_the_priority_of_an_app(self) -> None:
         with LAUNCH_AGENT.open("rb") as handle:
             agent = plistlib.load(handle)
-        self.assertNotIn("ProcessType", agent)
+        # Without it, a busy Mac keeps every read waiting for a processor.
+        self.assertEqual(agent["ProcessType"], "Interactive")
         self.assertEqual(agent["Label"], LABEL)
         self.assertEqual(
             agent["ProgramArguments"],
@@ -1042,6 +1043,47 @@ class InstallerLifecycleTests(unittest.TestCase):
                 self.assertIn("Nothing was changed", refused.stdout)
                 self.assertEqual(modified.read_text(), "# edited by hand\n")
                 modified.write_bytes(original)
+
+    def test_upgrade_corrects_the_device_service_file_and_a_failed_one_restores_it(self) -> None:
+        service = self.agents / "net.macstories.remctl.mcp-http.plist"
+        old = {
+            "Label": "net.macstories.remctl.mcp-http",
+            "ProgramArguments": ["/custom/python3", "/custom/bin/remctl", "mcp", "serve", "--http"],
+            "RunAtLoad": True, "KeepAlive": True, "ProcessType": "Background",
+            "EnvironmentVariables": {"NO_COLOR": "1", "ADDED_BY_HAND": "yes"},
+        }
+        # Never set up: an install must not create it.
+        self.run_script(INSTALL, "--shell-completions", "none")
+        self.assertFalse(service.exists())
+        # The host's own file, as RemCTL wrote it before 2.11.4.
+        host = plistlib.loads(self.agent.read_bytes())
+        self.assertEqual(host.pop("ProcessType"), "Interactive")
+        self.agent.write_bytes(plistlib.dumps(host))
+
+        original = plistlib.dumps(old, fmt=plistlib.FMT_BINARY)
+        service.write_bytes(original)
+        service.chmod(0o600)
+        # The third pair is this file, so it had already been replaced.
+        failed = self.run_script(INSTALL, "--shell-completions", "none", check=False,
+                                 environment=dict(self.environment, REMCTL_TEST_PUBLISH_FAIL_AT="3"))
+        self.assertIn("injected publish failure", failed.stdout)
+        self.assertEqual(service.read_bytes(), original)
+        self.assertEqual(plistlib.loads(self.agent.read_bytes()), host)
+        self.assert_no_backups()
+
+        self.run_script(INSTALL, "--shell-completions", "none")
+        self.assertEqual(plistlib.loads(service.read_bytes()), {**old, "ProcessType": "Interactive"})
+        self.assertEqual(service.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(plistlib.loads(self.agent.read_bytes()), {**host, "ProcessType": "Interactive"})
+        self.assert_no_backups()
+
+        # Someone else's file under this name stays as it is.
+        foreign = plistlib.dumps({**old, "ProgramArguments": ["/usr/bin/true"]})
+        service.write_bytes(foreign)
+        self.run_script(INSTALL, "--shell-completions", "none")
+        self.assertEqual(service.read_bytes(), foreign)
+        self.run_script(UNINSTALL, "--keep-config")
+        self.assertFalse(self.agent.exists())
 
     def test_failed_rollback_preserves_recovery_evidence(self) -> None:
         self.run_script(INSTALL, "--shell-completions", "none")

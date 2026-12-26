@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.11.4 — 2026-12-26
+
+### Fixes
+
+- RemCTL answers much faster on a busy Mac. macOS ran the Capability Host, and every command it runs, at a lower priority than ordinary apps, so each read could wait many seconds for a processor. It now runs at the priority of an app.
+- The service for your other devices (`remctl mcp install tailscale`) ran as background work, which could make requests time out on a busy Mac. It now runs at the priority of an app too. Updating corrects an existing service and keeps its token, port, and address.
+
+To go back to 2.11.3 or earlier, uninstall first with `./uninstall.sh --keep-config`. Those installers don't recognize the new service file and stop without changing anything.
+
 ## 2.11.3 — 2026-12-26
 
 ### Fixes

@@ -414,6 +414,7 @@ class CapabilityHostRuntimeTests(unittest.TestCase):
                 ],
                 "RunAtLoad": True,
                 "KeepAlive": True,
+                "ProcessType": "Interactive",
                 "LimitLoadToSessionType": "Aqua",
                 "Umask": 63,
                 "StandardOutPath": "/dev/null",

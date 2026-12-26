@@ -164,7 +164,7 @@ After an upgrade:
 A scheduled job can update RemCTL from a checkout with nobody at the keyboard:
 
 ```bash
-./install.sh --non-interactive --release 2.11.3
+./install.sh --non-interactive --release 2.11.4
 ```
 
 - `--non-interactive` never prompts and never runs `sudo`. The only step that can need a password is installing a protected Python that the Mac doesn't have yet. Releases often share one, so most updates need none. When an update does need one, the installer stops before changing anything and exits with status 77. Run the installer once in Terminal to enter the password. It also stops, instead of asking, when an older install's files need confirming, and it skips `--bootstrap`'s onboarding.
@@ -250,6 +250,8 @@ A custom prefix moves the commands, the app, the socket, and the folder of files
 An upgrade or reinstall that sets none of `PREFIX`, `REMCTL_BIN_DIR`, and `REMCTL_APP_DIR` keeps the installed RemCTL where it is, so the disk image's **Install RemCTL** upgrades a custom install instead of adding a second copy in `~/bin`. The installer finds it through the background service, and the uninstaller does the same. Setting any of them installs to the place you name.
 
 RemCTL 2.7.3 moved everything except the three commands out of the commands folder. `remctl` there is now a link to the client folder, and `rctl` and `reminders` still point at `remctl`. The first install of 2.7.3 or later moves an older install's files out of `~/bin` after checking them, as one step that's undone if anything fails. AI apps connected to `~/bin/remctl` keep working. To go back to 2.7.2 or earlier, first run the newer uninstaller with `--keep-config`, then install the older version; the older installer doesn't recognize the new links in `~/bin`.
+
+RemCTL 2.11.4 changed the host's LaunchAgent. To go back to 2.11.3 or earlier, also run the newer uninstaller with `--keep-config` first. The older installer doesn't recognize the new file and stops without changing anything.
 
 Don't copy files by hand. That skips the signed host, the protected Python, the background service, and the socket.
 

@@ -15,6 +15,9 @@
     <true/>
     <key>KeepAlive</key>
     <true/>
+    <!-- Someone is waiting for every read. Without this, a busy Mac leaves the host waiting for a processor. -->
+    <key>ProcessType</key>
+    <string>Interactive</string>
     <key>LimitLoadToSessionType</key>
     <string>Aqua</string>
     <key>Umask</key>
