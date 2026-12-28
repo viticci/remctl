@@ -23,7 +23,7 @@ cd remctl
 
 This builds everything on your Mac and signs it with a certificate RemCTL creates for you. It never signs in to Apple. The certificate lives in `~/Library/Application Support/RemCTL Signing`: keep it, because future updates need the same certificate to keep your permissions.
 
-Both routes ask for your Mac password once. RemCTL installs its own Python under `/Library/RemCTL`, owned by root, so other apps can't tamper with it.
+Both routes ask for your Mac password once. If your account isn't an administrator, macOS asks for an administrator's name and password instead. RemCTL installs its own Python under `/Library/RemCTL`, owned by root, so other apps can't tamper with it.
 
 ### Permissions
 

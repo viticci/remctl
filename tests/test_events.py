@@ -47,7 +47,10 @@ class EventTests(unittest.TestCase):
 
     def test_catalog_schema_and_mcp_discovery(self):
         server=m.MCPServer(m.ServerConfig(version="test",executor=FakeExecutor()))
-        self.assertIn("events",request(server,"server/discover")["result"]["capabilities"])
+        # Clients of the final spec look under extensions (#99), and clients of its draft at the top level.
+        capabilities=request(server,"server/discover")["result"]["capabilities"]
+        self.assertEqual(capabilities["events"],{})
+        self.assertEqual(capabilities["extensions"]["io.modelcontextprotocol/events"],{})
         events=request(server,"events/list")["result"]["events"]
         self.assertEqual(len(events),10)
         self.assertTrue(all(x["delivery"]==["webhook"] for x in events))
@@ -125,10 +128,23 @@ class EventTests(unittest.TestCase):
             connect.assert_not_called()
 
     def test_permanent_failures_are_not_retried(self):
+        self.subscribe()
         for status in [410,413]:
             with self.subTest(status=status):
-                self.subscribe();self.snapshot["items"][0]["title"]=str(status);self.code=status;self.now+=10;self.service.tick()
+                self.snapshot["items"][0]["title"]=str(status);self.code=status;self.now+=10;self.service.tick()
                 before=len(self.requests);self.now+=500;self.service.tick();self.assertEqual(len(self.requests),before)
+        # They end that delivery, not the subscription.
+        self.code=200;self.snapshot["items"][0]["title"]="Next";self.now+=10;self.service.tick()
+        self.assertEqual(len(self.requests),before+1)
+
+    def test_final_and_draft_clients_get_their_own_errors(self):
+        for final,code in [(True,-32023),(False,-32011)]:
+            with self.assertRaises(e.EventError) as error:
+                self.service.dispatch("events/subscribe",{**self.params,"name":"no.such"},"alice",final=final)
+            self.assertEqual((error.exception.code,error.exception.data),(code,{"kind":"event"}))
+        self.assertEqual(self.service.dispatch("events/unsubscribe",self.params,"alice"),{})
+        with self.assertRaises(e.EventError) as error:self.service.dispatch("events/unsubscribe",self.params,"alice",final=True)
+        self.assertEqual((error.exception.code,error.exception.data),(-32023,{"kind":"subscription"}))
 
     def test_failed_snapshot_does_not_create_deletion_events(self):
         self.subscribe(name="reminder.deleted")
@@ -206,6 +222,17 @@ class EventTests(unittest.TestCase):
             self.assertEqual(self.service.status(e.local_principal())["subscriptions"],[])
             status,_,_=http_call(httpd.server_address[1],body=body,headers={**headers,"Authorization":"Bearer wrong"})
             self.assertEqual(status,401)
+            # The final spec requires Mcp-Name. A draft client never sends it, so it's only refused from a client that declares the extension.
+            def call(name="reminder.updated",header=None,declares=False):
+                meta=modern_meta({"extensions":{"io.modelcontextprotocol/events":{}}} if declares else None)
+                sent={k:v for k,v in headers.items() if k!="Mcp-Name"}|({"Mcp-Name":header} if header else {})
+                status,_,result=http_call(httpd.server_address[1],body={**body,"params":{**self.params,"name":name,"_meta":meta}},headers=sent)
+                return status,result.get("error",{}).get("code")
+            self.assertEqual(call(),(200,None))
+            self.assertEqual(call(declares=True),(400,-32020))
+            self.assertEqual(call(header="reminder.created"),(400,-32020))
+            self.assertEqual(call("no.such",header="no.such"),(400,-32023))
+            self.assertEqual(call("no.such")[1],-32011)
         finally:httpd.shutdown();httpd.server_close()
 
     @unittest.skipUnless(shutil.which("openssl"), "TLS fixture requires openssl")

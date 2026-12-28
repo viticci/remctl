@@ -46,7 +46,7 @@ cd /path/to/remctl && ./install.sh --from-source --bootstrap
 remctl onboard
 ```
 
-Plain `./install.sh` downloads and installs the notarized release instead. Both routes ask for the user's administrator password once, to install RemCTL's protected Python.
+Plain `./install.sh` downloads and installs the notarized release instead. Both routes ask for the user's administrator password once, to install RemCTL's protected Python. On an account that isn't an administrator, macOS shows a dialog for an administrator's name and password, so run the installer on the Mac's own screen, not over SSH.
 
 `onboard` is a guided flow: macOS permissions, a health check, connecting AI apps on the Mac, and optionally serving the tools to the user's other devices over Tailscale. It asks before each change. `onboard --json` runs the checks and reports detected apps without asking. If it opens the Full Disk Access helper, pause: the user must add the exact host app (`capabilityHost.app.path` from `doctor`) in System Settings, then restart the host:
 
@@ -69,7 +69,7 @@ remctl mcp install claude-code      # claude mcp add
 remctl mcp install codex            # codex mcp add
 remctl mcp install claude-desktop   # Claude Desktop and Cowork; the user must restart Claude
 remctl mcp install antigravity      # the Antigravity app and its agy command
-remctl mcp install tailscale        # HTTPS endpoint for the user's other tailnet devices
+remctl mcp install tailscale        # HTTPS endpoint for the user's other tailnet devices; --https-port if 443 is taken
 remctl mcp status
 remctl mcp config --format tailscale         # commands for another device; the token stays in its Keychain
 ```

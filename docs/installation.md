@@ -12,10 +12,16 @@ Both install routes produce the same result. The difference that matters is who 
 ## Requirements
 
 - macOS 14 or later, with iCloud Reminders turned on.
-- Your Mac password, once, to install the protected Python.
+- An administrator's password, once, to install the protected Python. [On a standard account](#standard-accounts), macOS asks for an administrator's name and password.
 - For your own build only: Apple's free Command Line Tools (`xcode-select --install`).
 
 You don't need an Apple account, a developer membership, Homebrew, or your own Python.
+
+### Standard accounts
+
+You can install RemCTL from an account that isn't an administrator, for that account only. The protected Python needs an administrator, so the first time macOS shows a dialog for an administrator's name and password. It names `osascript`, the macOS tool that opens it. macOS handles the password, and RemCTL never sees it.
+
+The dialog needs the Mac's own screen. Over SSH, or if you cancel it, the installer changes nothing and says so. Later updates only ask again when a release brings a new Python.
 
 ### Renamed iCloud accounts
 
@@ -165,7 +171,7 @@ After an upgrade:
 A scheduled job can update RemCTL from a checkout with nobody at the keyboard:
 
 ```bash
-./install.sh --non-interactive --release 2.12.1
+./install.sh --non-interactive --release 2.13.0
 ```
 
 - `--non-interactive` never prompts and never runs `sudo`. The only step that can need a password is installing a protected Python that the Mac doesn't have yet. Releases often share one, so most updates need none. When an update does need one, the installer stops before changing anything and exits with status 77. Run the installer once in Terminal to enter the password. It also stops, instead of asking, when an older install's files need confirming, and it skips `--bootstrap`'s onboarding.
@@ -282,7 +288,7 @@ Don't copy files by hand. That skips the signed host, the protected Python, the 
 
 The installer builds and verifies a complete new copy before it replaces anything. It records every file it owns, and the commands folder it used, in `.remctl-install-manifest.json` in the client folder, refuses to overwrite files it doesn't recognize, and restores the previous version if anything fails, including starting the service. `--dry-run` builds and verifies without installing anything, and says whether the real install would ask for your password; it doesn't check macOS permissions.
 
-The protected Python is part of the same protection. The host only runs a Python whose every file matches a signed manifest, is owned by the system, and can't be changed by your user account. If that exact copy is already installed, the installer reuses it without asking for your password. If it's missing, the installer asks for your password through `sudo` (RemCTL never stores it), or with `--non-interactive` stops and exits with status 77. If it's damaged, the installer stops instead of asking. It never touches a system or Homebrew Python, and older copies stay in place for other installs that use them.
+The protected Python is part of the same protection. The host only runs a Python whose every file matches a signed manifest, is owned by the system, and can't be changed by your user account. If that exact copy is already installed, the installer reuses it without asking for your password. If it's missing, the installer asks for your password through `sudo`, or on a standard account through the macOS administrator dialog. RemCTL never sees or stores it. As root, a fixed script copies the app into a folder only root can open, checks the copy's signature, and runs only that copy. With `--non-interactive`, the installer stops there and exits with status 77. If it's damaged, the installer stops instead of asking. It never touches a system or Homebrew Python, and older copies stay in place for other installs that use them.
 
 Maintainers can still point the legacy developer installer at an existing protected Python 3.13+ with `REMCTL_CAPABILITY_PYTHON`. It must be owned by root, not group- or world-writable, and have no ACLs. Normal installs don't need this. Some python.org installers leave the version folder group-writable; if the installer reports that, remove group write from that exact version tree (for example, `sudo chmod -R g-w /Library/Frameworks/Python.framework/Versions/3.13`) and check again after every Python update. Don't do this to Homebrew or other shared folders.
 

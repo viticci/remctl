@@ -97,7 +97,17 @@ This does three things:
 2. Installs a LaunchAgent, `net.macstories.remctl.mcp-http`, that runs `remctl mcp serve --http` on `127.0.0.1:7362` and restarts it after reboots. The endpoint is bound to the loopback interface only.
 3. Runs `tailscale serve --bg --https=443 --set-path=/remctl http://127.0.0.1:7362`. Tailscale terminates HTTPS with a certificate for your Mac's tailnet name and forwards only tailnet traffic.
 
-The endpoint is then `https://<your-mac>.<tailnet>.ts.net/remctl`. Print the setup commands for another device any time:
+The endpoint is then `https://<your-mac>.<tailnet>.ts.net/remctl`.
+
+If port 443 is already taken on your tailnet, or your access rules only allow certain ports, choose another one:
+
+```bash
+remctl mcp install tailscale --https-port 8443
+```
+
+The endpoint is then `https://<your-mac>.<tailnet>.ts.net:8443/remctl`. RemCTL remembers the port, so updates and repairs keep it. To move later, run the command again with another port, or with 443 to go back. The old address stops once the new one works, so change the address in your apps on the other devices. RemCTL won't use a port where Tailscale Funnel is on, because Funnel puts it on the public internet, and it won't replace another tool's `/remctl`. `--port` is different: it's the local port on the Mac, 7362 by default.
+
+Print the setup commands for another device any time:
 
 ```bash
 remctl mcp config --format tailscale
@@ -164,7 +174,7 @@ remctl mcp token --rotate             # new token; save it on each device again
 remctl mcp uninstall tailscale  # stop serving; the token file stays for later
 ```
 
-`remctl doctor` reports the endpoint under `mcp_clients` and warns (`mcp_tailscale`) when it is configured but not serving, or when its service starts a Python that's missing or that `brew upgrade` will remove.
+`remctl doctor` reports the endpoint under `mcp_clients` and warns (`mcp_tailscale`) when it is configured but not serving, when Tailscale Funnel makes its port public, or when its service starts a Python that's missing or that `brew upgrade` will remove.
 
 Security notes:
 
@@ -287,7 +297,7 @@ The server follows the [2026-07-28 versioning rules](https://modelcontextprotoco
 
 **Streamable HTTP.** One POST per message on any path (`/remctl` behind Tailscale, `/` locally). Modern requests must send `MCP-Protocol-Version`, `Mcp-Method`, and, for `tools/call`, `resources/read`, and `prompts/get`, `Mcp-Name`; a missing or mismatched header is `400` with `-32020`. Unknown methods are `404` with `-32601`. Notifications get `202`. Legacy clients get an `Mcp-Session-Id` on `initialize`; an unknown session id is `404`, which tells the client to initialize again. `GET` is `405` because no server-initiated stream is offered. `DELETE` ends a session. `GET /health` needs no token and returns the version and supported protocol versions.
 
-**Events.** The server also advertises the `events` capability, with `events/list`, `events/subscribe`, and `events/unsubscribe` and ten reminder and list events, delivered as signed webhooks. It's implemented and tested, but no client we've tried can subscribe yet, so the Codex workspace hides it. See the [Events notes](notes/events-2026-09-30.md).
+**Events.** The server supports the final [MCP Events extension](https://modelcontextprotocol.io/seps/3415-events-extension) (`io.modelcontextprotocol/events` under `capabilities.extensions`), with webhook delivery only. It also keeps the top-level `events` capability from the draft that OpenAI's guide follows. A client that sends the `Mcp-Name` header or declares the extension gets the final error codes; any other gets the draft's. There are `events/list`, `events/subscribe`, and `events/unsubscribe`, and ten reminder and list events, delivered as signed webhooks. It's implemented and tested, but no client we've tried can subscribe yet, so the Codex workspace hides it. See the [Events notes](notes/events-2026-09-30.md).
 
 Tools are listed in a fixed order to support prompt caching. The server was verified against the official MCP Python SDK 2.2 client in modern and legacy modes over both transports, and against Claude Code and Codex.
 
@@ -300,7 +310,7 @@ Commands:
 | `remctl mcp serve` | Run the stdio server (what apps launch) |
 | `remctl mcp` | In Terminal, the same as `status`. Launched by an app, it serves, so older configs that name plain `remctl mcp` keep working |
 | `remctl mcp serve --http [--port N]` | Run the HTTP endpoint on loopback (what the LaunchAgent runs) |
-| `remctl mcp install [CLIENT …]` | Connect apps; `tailscale` only when named |
+| `remctl mcp install [CLIENT …]` | Connect apps; `tailscale` only when named, with `--https-port N` for another tailnet port |
 | `remctl mcp uninstall [CLIENT …]` (or `remove`) | Disconnect apps or stop the tailnet endpoint |
 | `remctl mcp status` | Which apps are connected, and the endpoint state |
 | `remctl mcp config [--format …]` | Snippets: `command`, `json`, `toml`, `claude-code`, `codex`, `hermes`, `tailscale` |

@@ -9,7 +9,7 @@ Apple Reminders in Raycast, with everything RemCTL can do: sections, synced tags
 This extension works through [RemCTL](https://github.com/viticci/remctl), a free and open-source app for Apple Reminders on the Mac. Install it first:
 
 1. Download `RemCTL-arm64.dmg` from [RemCTL's latest release](https://github.com/viticci/remctl/releases/latest).
-2. Open it and double-click **Install RemCTL**. The installer asks for your Mac password once, then walks you through Reminders access.
+2. Open it and double-click **Install RemCTL**. The installer asks for an administrator's password once, then walks you through Reminders access.
 
 RemCTL 2.8 or later is required, on macOS 14 or later with iCloud Reminders turned on. On an Intel Mac, [build RemCTL from source](https://github.com/viticci/remctl#install).
 

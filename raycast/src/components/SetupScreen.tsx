@@ -19,7 +19,7 @@ const INSTALL_MARKDOWN = `
 This extension works through **RemCTL**, a free and open-source app for Apple Reminders. It needs RemCTL 2.8 or later and macOS 14 or later.
 
 1. Download **RemCTL-arm64.dmg** from RemCTL's latest release.
-2. Open it and double-click **Install RemCTL**. The installer asks for your Mac password once, then walks you through Reminders access.
+2. Open it and double-click **Install RemCTL**. The installer asks for an administrator's password once, then walks you through Reminders access.
 3. Come back here and press **⌘R** to check again.
 
 On an Intel Mac, build RemCTL from source with the install guide.

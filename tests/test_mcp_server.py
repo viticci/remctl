@@ -1917,6 +1917,90 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
         self.assertFalse(failed["ok"])
         self.assertIn("admin console", failed["error"])
 
+    def tailnet(self, saved=None, routes=None, funnel=(), healthy=True, fail_port=None):
+        """A pretend tailnet: `tailscale serve` changes `routes` ({port: target}), and the config is a dict."""
+        host, routes, log = "mac.example.ts.net", dict(routes or {}), []
+        store = {"config": saved}
+
+        def runner(argv, **kwargs):
+            reply = lambda code=0, out="": subprocess.CompletedProcess(argv, code, out, "" if not code else "serve failed")
+            if argv[0] != "/opt/tailscale":
+                return reply()
+            if argv[1:] == ["status", "--json"]:
+                return reply(out=json.dumps({"BackendState": "Running", "Self": {"DNSName": host + ".", "TailscaleIPs": ["100.1.2.3"]}, "CertDomains": [host]}))
+            if argv[1:3] == ["serve", "status"]:
+                return reply(out=json.dumps({"Web": {f"{host}:{p}": {"Handlers": {"/remctl": {"Proxy": t}}} for p, t in routes.items()},
+                                             "AllowFunnel": {f"{host}:{p}": True for p in funnel}}))
+            port = int(next(a for a in argv if a.startswith("--https=")).split("=")[1])
+            log.append(("off" if argv[-1] == "off" else "on", port))
+            if argv[-1] == "off":
+                routes.pop(port, None)
+            elif port == fail_port:
+                return reply(1)
+            else:
+                routes[port] = argv[-1]
+            return reply()
+
+        def ensure(*, port=None, path=None):
+            config = json.loads(json.dumps(store["config"] or {"token": "t", "port": 7362}))
+            config["port"] = port or config["port"]
+            return config
+
+        patches = [mock.patch.object(remctl_mcp, "tailscale_binary", return_value="/opt/tailscale"),
+                   mock.patch.object(remctl_mcp, "load_http_config", side_effect=lambda *a: store["config"]),
+                   mock.patch.object(remctl_mcp, "ensure_http_config", side_effect=ensure),
+                   mock.patch.object(remctl_mcp, "save_http_config", side_effect=lambda config, *a: store.update(config=config)),
+                   mock.patch.object(remctl_mcp, "install_http_agent", return_value={"ok": True}),
+                   mock.patch.object(remctl_mcp, "remove_http_agent", return_value={"ok": True}),
+                   mock.patch.object(remctl_mcp, "http_agent_status", return_value={"running": True}),
+                   mock.patch.object(remctl_mcp, "http_health", return_value={"ok": healthy}),
+                   mock.patch.object(remctl_mcp.time, "sleep")]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        install = lambda **kwargs: remctl_mcp.install_tailscale(Path("/x"), runner=runner, **kwargs)
+        return SimpleNamespace(install=install, runner=runner, routes=routes, log=log, store=store)
+
+    OURS = "http://127.0.0.1:7362"
+    SAVED = {"token": "t", "port": 7362, "tailscale": {"hostname": "mac.example.ts.net", "ips": [], "path": "/remctl"}}
+
+    def test_https_port_moves_the_address_and_is_remembered(self):
+        net = self.tailnet(saved=self.SAVED, routes={443: self.OURS})
+        moved = net.install(https_port=8443)
+        self.assertEqual((moved["ok"], moved["url"]), (True, "https://mac.example.ts.net:8443/remctl"))
+        self.assertIn("https://mac.example.ts.net:8443/remctl", moved["snippets"]["hermes"])
+        # The new address goes up before the old one comes down.
+        self.assertEqual(net.log, [("on", 8443), ("off", 443)])
+        # A repair or an upgrade doesn't name the port, and keeps it.
+        self.assertEqual(net.install()["httpsPort"], 8443)
+        overview = remctl_mcp.tailscale_overview(runner=net.runner)
+        self.assertEqual((overview["active"], overview["httpsPort"]), (True, 8443))
+        self.assertTrue(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
+        self.assertEqual(net.routes, {})
+        # Back on 443 the config is the one an older RemCTL wrote.
+        self.assertNotIn("httpsPort", net.store["config"].get("tailscale", {}))
+        self.assertEqual(net.install()["url"], "https://mac.example.ts.net/remctl")
+
+    def test_https_port_that_fails_keeps_the_old_address(self):
+        for problem in ({"fail_port": 8443}, {"healthy": False}):
+            with self.subTest(problem=problem):
+                net = self.tailnet(saved=self.SAVED, routes={443: self.OURS}, **problem)
+                self.assertFalse(net.install(https_port=8443)["ok"])
+                self.assertEqual(net.routes, {443: self.OURS})
+                self.assertEqual(net.store["config"], self.SAVED)
+
+    def test_https_port_leaves_other_routes_and_funnel_alone(self):
+        other = "http://127.0.0.1:9999"
+        net = self.tailnet(routes={8443: other})
+        self.assertIn("Something else", net.install(https_port=8443)["error"])
+        net = self.tailnet(saved=self.SAVED, routes={443: self.OURS}, funnel=(10000,))
+        self.assertIn("Funnel", net.install(https_port=10000)["error"])
+        self.assertEqual((net.log, net.store["config"]), ([], self.SAVED))
+        # Not set up: uninstalling must not clear another tool's /remctl.
+        net = self.tailnet(routes={443: other})
+        self.assertTrue(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
+        self.assertEqual(net.routes, {443: other})
+
     def test_tailscale_commands_run_as_the_cli_without_a_terminal(self):
         # The binary inside Tailscale.app acts as the CLI only when TERM or
         # TAILSCALE_BE_CLI is set; the tailnet service and GUI apps have no TERM.

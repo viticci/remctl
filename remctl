@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""remctl — Power-user Reminders CLI v2.12.1
+"""remctl — Power-user Reminders CLI v2.13.0
 
 Normal installed commands run through the signed RemCTL Capability Host, which
 owns database, Reminders, and Automation access. The client supports Python
@@ -69,7 +69,7 @@ try:
 except ImportError:
     _cal = None
 
-VERSION = "2.12.1"
+VERSION = "2.13.0"
 PRIVATE_PROTOCOL_VERSION = 2
 RECOVERY_PRIVATE_PROTOCOL_VERSION = 3
 SMART_LIST_SECTION_PRIVATE_PROTOCOL_VERSION = 4
@@ -14327,7 +14327,14 @@ def gather_doctor_checks(capability_host=None):
             )
         else:
             add("mcp_clients", "ok", "No supported AI app detected; `remctl mcp config` prints a generic snippet", None)
-        if tailscale.get("configured") and not tailscale.get("active"):
+        if tailscale.get("configured") and tailscale.get("funnel"):
+            add(
+                "mcp_tailscale",
+                "warn",
+                f"Tailscale Funnel is on for port {tailscale.get('httpsPort')}, so RemCTL's endpoint is on the public internet, with only its token in front",
+                "Turn Funnel off for that port (`tailscale funnel status` shows it), or run `remctl mcp install tailscale --https-port PORT` with another port.",
+            )
+        elif tailscale.get("configured") and not tailscale.get("active"):
             add(
                 "mcp_tailscale",
                 "warn",
@@ -14918,7 +14925,7 @@ def mcp_overview(cli_path=None):
     return {"server": {"command": [command, *args]}, "clients": clients, "tailscale": remctl_mcp.tailscale_overview()}
 
 
-def mcp_install_client(client, cli_path, *, scope="user", port=None):
+def mcp_install_client(client, cli_path, *, scope="user", port=None, https_port=None):
     import remctl_mcp
 
     if client == "claude-code":
@@ -14932,7 +14939,7 @@ def mcp_install_client(client, cli_path, *, scope="user", port=None):
     if client == "other":
         return {"client": "other", "ok": True, "snippets": remctl_mcp.config_snippets(cli_path, public_cli=mcp_public_cli_path())}
     if client == "tailscale":
-        return remctl_mcp.install_tailscale(cli_path, port=port)
+        return remctl_mcp.install_tailscale(cli_path, port=port, https_port=https_port)
     raise ValueError(f"unknown MCP client {client!r}")
 
 
@@ -14950,6 +14957,13 @@ def mcp_remove_client(client, *, scope="user"):
     if client == "tailscale":
         return remctl_mcp.remove_tailscale()
     return {"client": client, "ok": True, "note": "Nothing to remove for this client."}
+
+
+def tcp_port(value):
+    port = int(value)
+    if not 1 <= port <= 65535:
+        raise argparse.ArgumentTypeError("choose a port from 1 to 65535")
+    return port
 
 
 def print_tailscale_snippets(snippets, *, indent="      "):
@@ -14985,6 +14999,8 @@ def print_mcp_result(result, *, removed=False):
         health = result.get("health") or {}
         print(f"[{C.green('OK')}] {label}: serving at {result['url']}")
         print(f"      {C.dim('Endpoint ' + ('healthy' if health.get('ok') else 'not answering yet') + ' on 127.0.0.1:' + str(result.get('port')) + '; token stored in ' + str(remctl_mcp.http_config_path()))}")
+        if result.get("warning"):
+            print(f"      {C.yellow(result['warning'])}")
         print_tailscale_snippets(result["snippets"])
         return
     if result.get("client") == "other":
@@ -15014,6 +15030,8 @@ def tailscale_state_text(ts):
     if not ts.get("installed"):
         return C.dim("Tailscale not installed")
     if ts.get("configured"):
+        if ts.get("funnel"):
+            return C.yellow(f"on the public internet at {ts.get('url')}, because Tailscale Funnel is on for port {ts.get('httpsPort')}; run `remctl doctor`")
         if ts.get("active") and ts.get("agentInterpreterProblem"):
             reason = MCP_STALE_REASONS.get(ts["agentInterpreterProblem"], MCP_STALE_REASONS["interpreter_missing"])
             return C.yellow(f"serving at {ts.get('url')}, but the service {reason}; rerun `remctl mcp install tailscale`")
@@ -15216,10 +15234,15 @@ def cmd_mcp(a):
                     clients.append("tailscale")
             if not clients and action == "install":
                 clients = ["other"]
+        https_port = getattr(a, "https_port", None)
+        if https_port is not None and "tailscale" not in clients:
+            print("--https-port is for `remctl mcp install tailscale`.", file=sys.stderr)
+            sys.exit(2)
         results = []
         for client in clients:
             if action == "install":
-                results.append(mcp_install_client(client, cli_path, scope=getattr(a, "scope", "user"), port=getattr(a, "port", None)))
+                results.append(mcp_install_client(client, cli_path, scope=getattr(a, "scope", "user"), port=getattr(a, "port", None),
+                                                  https_port=https_port))
             else:
                 results.append(mcp_remove_client(client, scope=getattr(a, "scope", "user")))
         if json_mode:
@@ -16590,7 +16613,9 @@ def build_parser():
     s.add_argument("clients", nargs="*", metavar="CLIENT", help=f"Apps to connect: {', '.join(mcp_clients)}; default: every detected app on this Mac (tailscale only when named)")
     s.add_argument("--client", action="append", choices=mcp_clients, help=argparse.SUPPRESS)
     s.add_argument("--scope", choices=["user", "local", "project"], default="user", help="Claude Code scope (default: user)")
-    s.add_argument("--port", type=int, help="HTTP port for tailscale (default 7362)")
+    s.add_argument("--port", type=int, help="Local port the endpoint listens on, for tailscale (default 7362)")
+    s.add_argument("--https-port", type=tcp_port, metavar="PORT",
+                   help="Tailnet port your other devices connect to, for tailscale (default: the port in use, or 443)")
     js(s)
     s = msub.add_parser("uninstall", aliases=["remove"], help="Disconnect RemCTL from AI apps")
     s.add_argument("clients", nargs="*", metavar="CLIENT", help="Apps to disconnect; default: every detected app")

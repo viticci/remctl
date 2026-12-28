@@ -264,6 +264,46 @@ if [[ -z "$PREBUILT_APP" && "$SKIP_LAUNCHSERVICES" != "1" && -z "${REMCTL_CAPABI
     exec "$SCRIPT_DIR/scripts/download_release.sh" ${ORIGINAL_ARGS[@]+"${ORIGINAL_ARGS[@]}"}
 fi
 [[ -z "$RELEASE_VERSION" || -n "$PREBUILT_APP" ]] || fail "--release downloads a release, so it can't be combined with REMCTL_CAPABILITY_PYTHON or a test install."
+# Run as root, by sudo or the macOS administrator dialog. It copies the app into a
+# folder only root can open, checks that copy's signature, and runs only the copy,
+# so root never runs a file that the user's other processes can change. The
+# requirement ($1), the app ($2), and its name ($3) are arguments, never script text.
+ROOT_INSTALL_SCRIPT='set -eu
+work=$(/usr/bin/mktemp -d /private/var/root/remctl-install.XXXXXX)
+cleanup() { /bin/rm -rf "$work"; }
+trap cleanup EXIT
+trap "exit 1" HUP INT TERM
+/usr/bin/ditto "$2" "$work/$3"
+/usr/bin/codesign --verify --deep --strict -R "$1" "$work/$3"
+"$work/$3/Contents/MacOS/RemCTL Capability Host" --install-python-runtime'
+# macOS asks for the name and password itself, so neither reaches the installer.
+ADMIN_DIALOG='on run argv
+    set command to "/bin/sh -c " & quoted form of item 1 of argv & " remctl-install"
+    repeat with argument in rest of argv
+        set command to command & " " & quoted form of argument
+    end repeat
+    do shell script command with prompt "RemCTL needs an administrator to install its protected copy of Python." with administrator privileges
+end run'
+is_administrator() { /usr/sbin/dseditgroup -o checkmember -m "$(id -un)" admin >/dev/null 2>&1; }
+
+# Install the app's protected Python. sudo only takes this account's own password,
+# so an account that isn't an administrator gets the macOS dialog instead.
+install_protected_python() {
+    local requirement="$1" output
+    if is_administrator; then
+        /usr/bin/sudo /bin/sh -c "$ROOT_INSTALL_SCRIPT" remctl-install "$requirement" "$PREBUILT_APP" "$APP_NAME"
+        return
+    fi
+    echo "This account isn't an administrator, so macOS will ask for an administrator's name and password, once, to install RemCTL's protected Python. The dialog says \"osascript\". Everything else is installed for this account only."
+    if output="$(/usr/bin/osascript -e "$ADMIN_DIALOG" "$ROOT_INSTALL_SCRIPT" "$requirement" "$PREBUILT_APP" "$APP_NAME" 2>&1)"; then
+        printf '%s\n' "$output"
+        return
+    fi
+    # -128 is Cancel. -60007 is a wrong password, or a dialog that couldn't appear.
+    case "$output" in *"(-128)"*|*"(-60007)"*) ;; *) printf '%s\n' "$output" >&2 ;; esac
+    fail "Nothing was changed. RemCTL's protected Python needs an administrator. Run the installer again on this Mac's own screen, not over SSH, and enter an administrator's name and password."
+}
+
 PREBUILT_COPY=""
 if [[ -n "$PREBUILT_APP" ]]; then
     PREBUILT_APP="$(cd "$PREBUILT_APP" && pwd -P)"
@@ -278,11 +318,14 @@ if [[ -n "$PREBUILT_APP" ]]; then
     PREBUILT_APP="$PREBUILT_COPY/$APP_NAME"
     /usr/bin/codesign --verify --deep --strict -R '=identifier "net.macstories.remctl.capability-host"' "$PREBUILT_APP" || fail "Invalid app signature."
     if [[ "$ALLOW_LOCAL_BUILD" != "1" ]]; then
-        /usr/bin/codesign --verify --strict -R '=identifier "net.macstories.remctl.capability-host" and anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "4W35M4UN6R"' "$PREBUILT_APP" || fail "The download is not signed with RemCTL's Developer ID."
+        app_requirement='=identifier "net.macstories.remctl.capability-host" and anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = "4W35M4UN6R"'
+        /usr/bin/codesign --verify --strict -R "$app_requirement" "$PREBUILT_APP" || fail "The download is not signed with RemCTL's Developer ID."
         /usr/sbin/spctl --assess --type execute "$PREBUILT_APP" || fail "macOS did not accept this distribution. Use a notarized RemCTL release."
     else
         signature="$(/usr/bin/codesign -dvvv "$PREBUILT_APP" 2>&1)"
         [[ "$signature" == *"Authority="* && "$signature" != *"Signature=adhoc"* ]] || fail "A local build needs a certificate signature to preserve permission identity."
+        # No publisher to pin, so root accepts exactly this build.
+        app_requirement="=cdhash H\"$(sed -n 's/^CDHash=//p' <<<"$signature")\""
     fi
     # The checks passed, so drop the browser's download mark. macOS 27 would stop
     # the background host on its own "Are you sure you want to open it?" question.
@@ -313,9 +356,10 @@ if [[ -n "$PREBUILT_APP" ]]; then
                 echo -e "${RED}ERROR:${RESET} Nothing was changed. This release's protected Python is new to this Mac, and installing it needs an administrator password, which --non-interactive never asks for. Run the installer once in Terminal." >&2
                 exit 77
             elif [[ "$DRY_RUN" == "1" ]]; then
-                echo "Dry run: this release's protected Python is new to this Mac, so installing it would ask for an administrator password."
+                if is_administrator; then credentials="an administrator password"; else credentials="an administrator's name and password"; fi
+                echo "Dry run: this release's protected Python is new to this Mac, so installing it would ask for $credentials."
             else
-                /usr/bin/sudo "$host_binary" --install-python-runtime
+                install_protected_python "$app_requirement"
             fi
         fi
     fi

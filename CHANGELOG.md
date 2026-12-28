@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.13.0 — 2026-12-28
+
+### New
+
+- Choose the port for your other devices. `remctl mcp install tailscale --https-port 8443` serves RemCTL on that Tailscale port instead of 443, and updates and repairs keep it. [How it works](docs/mcp.md#connect-your-other-devices-tailscale). Requested by @mattfusf ([#101](https://github.com/viticci/remctl/issues/101)).
+- Install RemCTL from an account that isn't an administrator. The installer used `sudo`, which only accepts your own password, so it stopped with "not in the sudoers file". macOS now asks for an administrator's name and password. Thanks to @jimmcslim for the detailed report ([#100](https://github.com/viticci/remctl/issues/100)).
+- RemCTL supports the final MCP Events extension (SEP-3415). It's advertised under `capabilities.extensions`, with the final error codes and the `Mcp-Name` check. Clients written for the draft, which read the top-level `events` key, work as before. Reported by @kevinwmerritt ([#99](https://github.com/viticci/remctl/issues/99)).
+
+### Fixes
+
+- A webhook receiver that answers `410 Gone` rejects that one event. RemCTL used to stop the whole subscription.
+- `remctl mcp install tailscale` no longer replaces another tool's `/remctl` address, and it refuses a port that Tailscale Funnel puts on the public internet. `remctl doctor` warns if Funnel is turned on for RemCTL's port later.
+- When the installer needs an administrator, it now runs only a copy of the app that no other program of yours can change, after checking its signature again.
+
 ## 2.12.1 — 2026-12-26
 
 ### Fixes

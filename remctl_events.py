@@ -51,11 +51,16 @@ PAYLOAD = {"type": "object", "properties": {
 }, "required": ["id", "title", "resource_uri", "changed_fields", "state"], "additionalProperties": False}
 
 
+# SEP-3415 error codes, and the numbers they had in the draft that OpenAI's guide follows.
+NOT_FOUND, FORBIDDEN, RESOURCE_EXHAUSTED, UNSUPPORTED, CALLBACK_ERROR = -32023, -32024, -32025, -32026, -32027
+DRAFT_CODES = {NOT_FOUND: -32011, FORBIDDEN: -32012, RESOURCE_EXHAUSTED: -32013, UNSUPPORTED: -32014, CALLBACK_ERROR: -32015}
+
+
 class EventError(Exception):
-    def __init__(self, code, message, reason=None):
+    def __init__(self, code, message, reason=None, **data):
         super().__init__(message)
         self.code, self.message = code, message
-        self.data = {"reason": reason} if reason else None
+        self.data = ({"reason": reason} if reason else {}) | data or None
 
 
 def canonical(value):
@@ -122,7 +127,7 @@ def webhook_post(url, body, headers):
     try:
         addresses = socket.getaddrinfo(parts.hostname, parts.port or 443, type=socket.SOCK_STREAM)
         if not addresses or any(not public_address(a[4][0]) for a in addresses):
-            raise EventError(-32015, "Callback destination is not public", "connection_refused")
+            raise EventError(CALLBACK_ERROR, "Callback destination is not public", "connection_refused")
         family, socktype, proto, _, address = addresses[0]
         with socket.socket(family, socktype, proto) as raw:
             raw.settimeout(10)
@@ -140,11 +145,11 @@ def webhook_post(url, body, headers):
     except EventError:
         raise
     except (TimeoutError, socket.timeout):
-        raise EventError(-32015, "Callback request timed out", "timeout") from None
+        raise EventError(CALLBACK_ERROR, "Callback request timed out", "timeout") from None
     except ssl.SSLError:
-        raise EventError(-32015, "Callback TLS failed", "tls_error") from None
+        raise EventError(CALLBACK_ERROR, "Callback TLS failed", "tls_error") from None
     except (OSError, http.client.HTTPException):
-        raise EventError(-32015, "Callback connection failed", "connection_refused") from None
+        raise EventError(CALLBACK_ERROR, "Callback connection failed", "connection_refused") from None
 
 
 def signed_headers(identifier, subscription, body, now):
@@ -173,6 +178,7 @@ def occurrence(name, item, old, changed, now):
         data["url"] = item["deepLink"]
     if old:
         data["previous"] = summary(old)
+    # Reminders has no event IDs, so each delivery gets a random one. It is also the webhook-id, as OpenAI's guide requires.
     return {"eventId": "evt_" + uuid.uuid4().hex, "name": name, "timestamp": iso(now), "data": data, "cursor": None}
 
 
@@ -297,33 +303,48 @@ class EventService:
     def _identity(self, params, owner):
         from remctl_plugin import validate
         if params.get("name") not in NAMES:
-            raise EventError(-32011, "Event not found")
+            raise EventError(NOT_FOUND, "Event not found", kind="event")
         definition = next(x for x in catalog() if x["name"] == params["name"])
         args, delivery = params.get("arguments", {}), params.get("delivery", {})
         try: validate(args, definition["inputSchema"])
         except (ValueError, TypeError) as exc: raise EventError(-32602, str(exc)) from None
         if not isinstance(delivery, dict) or delivery.get("mode", "webhook") != "webhook":
-            raise EventError(-32014, "Only webhook delivery is supported")
+            raise EventError(UNSUPPORTED, "Only webhook delivery is supported", feature="deliveryMode", value=delivery.get("mode") if isinstance(delivery, dict) else None)
         callback_parts(delivery.get("url"))
         identity = canonical([owner, delivery["url"], params["name"], args])
         return "sub_" + hashlib.sha256(identity.encode()).hexdigest(), args, delivery
 
-    def dispatch(self, method, params, owner):
+    def dispatch(self, method, params, owner, *, final=False):
+        """Run one events/* request. `final` is for clients of the final spec (SEP-3415).
+
+        Draft clients, such as ChatGPT, keep the draft's error numbers and an
+        unsubscribe that succeeds when there is nothing to remove.
+        """
+        try:
+            return self._dispatch(method, params, owner, final)
+        except EventError as exc:
+            if not final:
+                exc.code = DRAFT_CODES.get(exc.code, exc.code)
+            raise
+
+    def _dispatch(self, method, params, owner, final):
         if method == "events/list":
             if params.get("cursor") is not None: raise EventError(-32602, "Invalid catalog cursor")
             return {"events": catalog()}
         identifier, args, delivery = self._identity(params, owner)
         if method == "events/unsubscribe":
             with self.db() as db:
-                db.execute("DELETE FROM subscriptions WHERE id=? AND owner=?", (identifier, owner))
+                removed = db.execute("DELETE FROM subscriptions WHERE id=? AND owner=?", (identifier, owner)).rowcount
                 db.execute("DELETE FROM outbox WHERE subscription=?", (identifier,))
+            if final and not removed:
+                raise EventError(NOT_FOUND, "Subscription not found", kind="subscription")
             return {}
         if method != "events/subscribe": raise EventError(-32601, "Unknown event method")
         signing_key(delivery.get("secret"))
         ttl = params.get("ttlMs", 86400000)
         if ttl is not None and (isinstance(ttl, bool) or not isinstance(ttl, int) or ttl <= 0):
             raise EventError(-32602, "ttlMs must be a positive integer or null")
-        if params.get("cursor") is not None: raise EventError(-32014, "These events do not support historical replay")
+        if params.get("cursor") is not None: raise EventError(UNSUPPORTED, "These events do not support historical replay", feature="cursor")
         now = self.clock()
         expires = now + min(ttl if ttl is not None else 86400000, 7 * 86400000) / 1000
         record = {"id": identifier, "owner": owner, "name": params["name"], "arguments": args,
@@ -332,11 +353,11 @@ class EventService:
         with self.db() as db:
             oldrow = db.execute("SELECT value FROM subscriptions WHERE id=?", (identifier,)).fetchone()
             if db.execute("SELECT count(*) FROM subscriptions WHERE owner=?", (owner,)).fetchone()[0] >= 64 and not oldrow:
-                raise EventError(-32013, "Subscription limit reached")
+                raise EventError(RESOURCE_EXHAUSTED, "Subscription limit reached", limit="subscriptions", max=64)
         fresh = self.snapshot()
         ids = {i["id"] for i in fresh["lists"]}
         if set(args.get("list_ids", [])) - ids or set(args.get("reminder_ids", [])) - {i["id"] for i in fresh["items"]}:
-            raise EventError(-32012, "A selected Reminders resource is unavailable")
+            raise EventError(FORBIDDEN, "A selected Reminders resource is unavailable")
         verification_key = "verified:" + hashlib.sha256(canonical([owner, record["url"]]).encode()).hexdigest()
         with self.db() as db:
             cached = db.execute("SELECT value FROM state WHERE key=?", (verification_key,)).fetchone()
@@ -346,7 +367,7 @@ class EventService:
             attempt_key = "attempt:" + urlsplit(record["url"]).netloc
             attempted = db.execute("SELECT value FROM state WHERE key=?", (attempt_key,)).fetchone()
             if not verified and attempted and float(attempted[0]) > now - 2:
-                raise EventError(-32013, "Callback verification is rate limited")
+                raise EventError(RESOURCE_EXHAUSTED, "Callback verification is rate limited", limit="verifications")
             db.execute("INSERT OR REPLACE INTO state VALUES(?,?)", (attempt_key, str(now)))
         if not verified:
             challenge = secrets.token_urlsafe(32)
@@ -355,7 +376,7 @@ class EventService:
             try: echoed = json.loads(response).get("challenge", "")
             except (ValueError, AttributeError): echoed = ""
             if not 200 <= status < 300 or not isinstance(echoed, str) or not hmac.compare_digest(echoed.encode(), challenge.encode()) or self.clock() - now > 30:
-                raise EventError(-32015, "Callback challenge failed", "challenge_failed")
+                raise EventError(CALLBACK_ERROR, "Callback challenge failed", "challenge_failed")
         with self.db() as db:
             # Refresh identity is stable. Do not reset the observation baseline or pending deliveries.
             oldrow = db.execute("SELECT value FROM subscriptions WHERE id=?", (identifier,)).fetchone()
@@ -445,7 +466,6 @@ class EventService:
                 latest = json.loads(row[0])
                 latest["lastError"] = reason
                 if reason is None: latest["lastDeliveryAt"] = iso(now)
-                if status == 410: latest["active"] = False
                 db.execute("UPDATE subscriptions SET value=? WHERE id=?", (canonical(latest), job["subscription"]))
                 db.execute("UPDATE outbox SET status=?,attempts=?,next=? WHERE id=?", (state, attempts, now + (min(3600, 5 * 2 ** attempts) if state == "pending" else 0), job["id"]))
 

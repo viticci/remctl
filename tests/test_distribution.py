@@ -7,6 +7,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 from pathlib import Path
 import select
 import shutil
@@ -317,6 +318,18 @@ class LocalSigningTests(unittest.TestCase):
                 for identity in (first, second):
                     local_signing.run("/usr/bin/security", "delete-keychain", identity["keychain"])
         self.assertEqual(before, self.search_list())
+
+
+class AdministratorDialogTests(unittest.TestCase):
+    def test_dialog_passes_paths_as_arguments_never_as_script(self):
+        # Runs the installer's own AppleScript, without the part that asks for an administrator.
+        source = (ROOT / "install.sh").read_text().split("ADMIN_DIALOG='")[1].split("'\n")[0]
+        plain = re.sub(r" with prompt .* with administrator privileges", "", source)
+        self.assertNotEqual(plain, source)
+        odd = """/tmp/a b/it's "quoted" \\ $(id) `id`/RemCTL.app"""
+        result = subprocess.run(["/usr/bin/osascript", "-e", plain, 'printf "%s|" "$@"', "=requirement", odd, "RemCTL Capability Host.app"],
+                                capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.stdout.rstrip("\n"), f"=requirement|{odd}|RemCTL Capability Host.app|", result.stderr)
 
 
 class PrebuiltCopyTests(unittest.TestCase):

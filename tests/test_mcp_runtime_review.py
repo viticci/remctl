@@ -156,6 +156,8 @@ class RuntimeReviewTests(unittest.TestCase):
              mock.patch.object(mcp, "ensure_http_config", return_value={"token": "test", "port": 7362}), \
              mock.patch.object(mcp, "save_http_config"), \
              mock.patch.object(mcp, "install_http_agent", return_value={"ok": True}), \
+             mock.patch.object(mcp, "load_http_config", return_value=None), \
+             mock.patch.object(mcp, "tailscale_serve_status", return_value={}), \
              mock.patch.object(mcp, "tailscale_serve_enable", return_value={"ok": True}), \
              mock.patch.object(mcp, "http_health", return_value={"ok": False}), \
              mock.patch.object(mcp.time, "sleep"):

@@ -85,6 +85,7 @@ UI_ACCENT = "#8b5cf6"
 
 # Skills extension (SEP-2640), served to 2026-07-28 requests only.
 SKILLS_EXTENSION_ID = "io.modelcontextprotocol/skills"
+EVENTS_EXTENSION_ID = "io.modelcontextprotocol/events"
 
 LIST_TTL_MS = 60 * 60 * 1000
 
@@ -156,6 +157,12 @@ def is_html_app_media_type(raw: str) -> bool:
     if actual[0] != expected[0]:
         return False
     return set(expected[1:]).issubset(set(actual[1:]))
+
+
+def client_declares_events(capabilities: Any) -> bool:
+    """Whether the client declares the final Events extension (SEP-3415). Declaring it is optional."""
+    extensions = capabilities.get("extensions") if isinstance(capabilities, dict) else None
+    return isinstance(extensions, dict) and EVENTS_EXTENSION_ID in extensions
 
 
 def client_supports_apps(capabilities: Any) -> bool:
@@ -1830,6 +1837,8 @@ class LegacySession:
     request_scope: object = field(default_factory=object, repr=False)
     last_used: float = field(default_factory=time.monotonic, repr=False)
     principal: str | None = None
+    # The final Events spec requires an Mcp-Name header on events/* requests; its draft had none.
+    mcp_name_sent: bool = False
 
 
 @dataclass
@@ -1886,6 +1895,8 @@ class MCPServer:
         }
         if modern:
             capabilities["extensions"][SKILLS_EXTENSION_ID] = {}
+            # SEP-3415 moved Events here. Clients written for its draft still read the top-level key.
+            capabilities["extensions"][EVENTS_EXTENSION_ID] = {}
         if self.plugin:
             capabilities["extensions"]["openai/settings"] = {"readTool": "read_settings", "updateTool": "update_settings"}
         return capabilities
@@ -2019,7 +2030,8 @@ class MCPServer:
         if method in {"events/list", "events/subscribe", "events/unsubscribe"}:
             from remctl_events import EventError
             try:
-                return self.events.dispatch(method, params, context.principal)
+                final = context.era == "modern" and (session.mcp_name_sent or client_declares_events(context.capabilities))
+                return self.events.dispatch(method, params, context.principal, final=final)
             except EventError as exc:
                 raise RPCError(exc.code, exc.message, exc.data) from exc
         if method == "tools/list":
@@ -3121,7 +3133,8 @@ class HTTPTransportConfig:
 def _http_status_for_error(code: int) -> int:
     if code == ERR_METHOD_NOT_FOUND:
         return 404
-    if code in (ERR_INVALID_PARAMS, ERR_HEADER_MISMATCH, ERR_UNSUPPORTED_PROTOCOL_VERSION, ERR_INVALID_REQUEST, ERR_PARSE, -32021):
+    if code in (ERR_INVALID_PARAMS, ERR_HEADER_MISMATCH, ERR_UNSUPPORTED_PROTOCOL_VERSION, ERR_INVALID_REQUEST, ERR_PARSE, -32021) \
+            or -32027 <= code <= -32023:  # the codes SEP-3415 added
         return 400
     return 500
 
@@ -3256,9 +3269,12 @@ class MCPHTTPHandler(http.server.BaseHTTPRequestHandler):
             raise RPCError(ERR_HEADER_MISMATCH, "Header mismatch: Mcp-Method header is required")
         if header_method != method:
             raise RPCError(ERR_HEADER_MISMATCH, f"Header mismatch: Mcp-Method header value {header_method!r} does not match body value {method!r}")
-        if method in ("tools/call", "prompts/get", "resources/read"):
+        event = method in ("events/subscribe", "events/unsubscribe")
+        if event or method in ("tools/call", "prompts/get", "resources/read"):
             body_name = params.get("uri" if method == "resources/read" else "name")
             header_name = self.headers.get("Mcp-Name")
+            if header_name is None and event and not client_declares_events(meta.get(META_CLIENT_CAPABILITIES)):
+                return  # A client of the Events draft, which didn't have this header.
             if header_name is None:
                 raise RPCError(ERR_HEADER_MISMATCH, "Header mismatch: Mcp-Name header is required")
             if _decode_header_value(header_name) != body_name:
@@ -3318,7 +3334,7 @@ class MCPHTTPHandler(http.server.BaseHTTPRequestHandler):
         headers = {"MCP-Protocol-Version": MODERN_PROTOCOL_VERSIONS[0]}
         from remctl_events import http_principal
         principal = http_principal(self.headers.get("Authorization", "").strip().partition(" ")[2].strip())
-        response = self.mcp_server.handle_message(message, LegacySession(principal=principal))
+        response = self.mcp_server.handle_message(message, LegacySession(principal=principal, mcp_name_sent="Mcp-Name" in self.headers))
         if response is None:
             self._send_json(202, None, headers)
             return
@@ -3438,6 +3454,7 @@ def serve_http(server: MCPServer, transport: HTTPTransportConfig, host: str = "1
 HTTP_CONFIG_FILENAME = "mcp-http.json"
 HTTP_AGENT_LABEL = "net.macstories.remctl.mcp-http"
 TAILSCALE_MOUNT_PATH = "/remctl"
+TAILSCALE_HTTPS_PORT = 443
 
 
 def http_config_path() -> Path:
@@ -3683,21 +3700,35 @@ def tailscale_status(*, runner: Callable[..., Any] | None = None) -> dict[str, A
     return status
 
 
-def tailscale_serve_mount(path: str = TAILSCALE_MOUNT_PATH, *, runner: Callable[..., Any] | None = None) -> dict[str, Any] | None:
-    """The proxy target currently mounted at `path` on port 443, or None."""
+def tailscale_serve_status(*, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """What `tailscale serve status --json` reports, or {} when it can't be read."""
 
     binary = tailscale_binary()
     if not binary:
-        return None
+        return {}
     result = _run([binary, "serve", "status", "--json"], timeout=15, runner=runner, env=tailscale_env())
     if result.returncode != 0 or not result.stdout.strip():
-        return None
+        return {}
     try:
         payload = json.loads(result.stdout)
     except ValueError:
-        return None
-    for site, entry in (payload.get("Web") or {}).items():
-        if not str(site).endswith(":443"):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def tailscale_funnel_on(https_port: int, serve: dict[str, Any]) -> bool:
+    """Whether Tailscale Funnel puts this HTTPS port on the public internet."""
+
+    return any(value is True and str(site).endswith(f":{https_port}") for site, value in (serve.get("AllowFunnel") or {}).items())
+
+
+def tailscale_serve_mount(path: str = TAILSCALE_MOUNT_PATH, *, https_port: int = TAILSCALE_HTTPS_PORT, serve: dict[str, Any] | None = None,
+                          runner: Callable[..., Any] | None = None) -> dict[str, Any] | None:
+    """The proxy target currently mounted at `path` on the tailnet's HTTPS port, or None."""
+
+    serve = tailscale_serve_status(runner=runner) if serve is None else serve
+    for site, entry in (serve.get("Web") or {}).items():
+        if not str(site).endswith(f":{https_port}"):
             continue
         handlers = entry.get("Handlers") if isinstance(entry, dict) else None
         if isinstance(handlers, dict) and path in handlers:
@@ -3706,11 +3737,11 @@ def tailscale_serve_mount(path: str = TAILSCALE_MOUNT_PATH, *, runner: Callable[
     return None
 
 
-def tailscale_serve_enable(port: int, path: str = TAILSCALE_MOUNT_PATH, *, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
+def tailscale_serve_enable(port: int, path: str = TAILSCALE_MOUNT_PATH, *, https_port: int = TAILSCALE_HTTPS_PORT, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
     binary = tailscale_binary()
     if not binary:
         return {"ok": False, "error": "Tailscale is not installed."}
-    argv = [binary, "serve", "--bg", "--https=443", f"--set-path={path}", f"http://127.0.0.1:{port}"]
+    argv = [binary, "serve", "--bg", f"--https={https_port}", f"--set-path={path}", f"http://127.0.0.1:{port}"]
     result = _run(argv, timeout=60, runner=runner, env=tailscale_env())
     if result.returncode != 0:
         message = (result.stderr or result.stdout).strip()
@@ -3721,11 +3752,11 @@ def tailscale_serve_enable(port: int, path: str = TAILSCALE_MOUNT_PATH, *, runne
     return {"ok": True, "command": argv}
 
 
-def tailscale_serve_disable(path: str = TAILSCALE_MOUNT_PATH, *, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
+def tailscale_serve_disable(path: str = TAILSCALE_MOUNT_PATH, *, https_port: int = TAILSCALE_HTTPS_PORT, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
     binary = tailscale_binary()
     if not binary:
         return {"ok": False, "error": "Tailscale is not installed."}
-    result = _run([binary, "serve", "--https=443", f"--set-path={path}", "off"], timeout=60, runner=runner, env=tailscale_env())
+    result = _run([binary, "serve", f"--https={https_port}", f"--set-path={path}", "off"], timeout=60, runner=runner, env=tailscale_env())
     if result.returncode != 0:
         message = (result.stderr or result.stdout).strip()
         if "not" in message.lower() and "found" in message.lower():
@@ -3734,15 +3765,30 @@ def tailscale_serve_disable(path: str = TAILSCALE_MOUNT_PATH, *, runner: Callabl
     return {"ok": True}
 
 
+def tailscale_https_port(config: dict[str, Any] | None) -> int:
+    """The tailnet port recorded at setup. Setups from before 2.13.0 have none recorded and use 443."""
+
+    tailscale = (config or {}).get("tailscale")
+    port = tailscale.get("httpsPort") if isinstance(tailscale, dict) else None
+    return port if isinstance(port, int) and not isinstance(port, bool) and 1 <= port <= 65535 else TAILSCALE_HTTPS_PORT
+
+
 def tailscale_url(config: dict[str, Any]) -> str | None:
     tailscale = config.get("tailscale") if isinstance(config.get("tailscale"), dict) else None
     if not tailscale or not tailscale.get("hostname"):
         return None
-    return f"https://{tailscale['hostname']}{tailscale.get('path') or TAILSCALE_MOUNT_PATH}"
+    port = tailscale_https_port(config)
+    suffix = "" if port == TAILSCALE_HTTPS_PORT else f":{port}"
+    return f"https://{tailscale['hostname']}{suffix}{tailscale.get('path') or TAILSCALE_MOUNT_PATH}"
 
 
-def install_tailscale(cli_path: Path, *, port: int | None = None, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
-    """Expose the MCP server to the tailnet: token, LaunchAgent, and `tailscale serve`."""
+def install_tailscale(cli_path: Path, *, port: int | None = None, https_port: int | None = None, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
+    """Expose the MCP server to the tailnet: token, LaunchAgent, and `tailscale serve`.
+
+    `https_port` is the port other devices use. Without it, the recorded port
+    stays, or 443 the first time. A move takes the old address down only once
+    the new one works, and a move that fails goes back to the old one.
+    """
 
     status = tailscale_status(runner=runner)
     if not status["installed"]:
@@ -3755,15 +3801,44 @@ def install_tailscale(cli_path: Path, *, port: int | None = None, runner: Callab
             "ok": False,
             "error": "This tailnet has no HTTPS certificate for this Mac. Enable MagicDNS and HTTPS certificates in the Tailscale admin console (DNS page), then rerun.",
         }
+    saved = load_http_config() or {}
+    configured = bool(saved.get("tailscale"))
+    old_https_port = tailscale_https_port(saved)
+    https_port = https_port or old_https_port
+    moving = configured and https_port != old_https_port
+    serve = tailscale_serve_status(runner=runner)
+    if tailscale_funnel_on(https_port, serve):
+        return {"client": "tailscale", "ok": False, "error": (
+            f"Tailscale Funnel is on for port {https_port}, so whatever is served there is on the public internet. RemCTL serves only to your own "
+            "devices, and setting it up there would also turn Funnel off for the service that uses it, so nothing was changed. "
+            "Choose another port with --https-port, or turn Funnel off for that port, then rerun.")}
+    target = f"http://127.0.0.1:{port or saved.get('port', HTTP_DEFAULT_PORT)}"
+    mount = tailscale_serve_mount(https_port=https_port, serve=serve)
+    if mount and mount["proxy"] != target and not (configured and not moving):
+        return {"client": "tailscale", "ok": False, "error": (
+            f"Something else is already served at {TAILSCALE_MOUNT_PATH} on port {https_port}, so nothing was changed. Choose another port with --https-port, or clear it with "
+            f"`tailscale serve --https={https_port} --set-path={TAILSCALE_MOUNT_PATH} off`, then rerun.")}
     config = ensure_http_config(port=port)
     config["tailscale"] = {"hostname": status["hostname"], "ips": status["ips"], "path": TAILSCALE_MOUNT_PATH}
+    if https_port != TAILSCALE_HTTPS_PORT:
+        config["tailscale"]["httpsPort"] = https_port
     save_http_config(config)
+
+    def keep_old_address() -> None:
+        if moving:
+            if not mount:
+                tailscale_serve_disable(https_port=https_port, runner=runner)
+            save_http_config(saved)
+            install_http_agent(cli_path, runner=runner)
+
     agent = install_http_agent(cli_path, runner=runner)
     if not agent["ok"]:
+        keep_old_address()
         return {"client": "tailscale", "ok": False, "error": f"Could not start the endpoint service: {agent['error']}"}
-    serve = tailscale_serve_enable(int(config["port"]), runner=runner)
-    if not serve["ok"]:
-        return {"client": "tailscale", "ok": False, "error": serve["error"], "agent": agent}
+    enabled = tailscale_serve_enable(int(config["port"]), https_port=https_port, runner=runner)
+    if not enabled["ok"]:
+        keep_old_address()
+        return {"client": "tailscale", "ok": False, "error": enabled["error"], "agent": agent}
     url = tailscale_url(config)
     health = None
     for _ in range(20):
@@ -3771,23 +3846,43 @@ def install_tailscale(cli_path: Path, *, port: int | None = None, runner: Callab
         if health["ok"]:
             break
         time.sleep(0.25)
-    return {
+    result = {
         "client": "tailscale",
         "ok": bool(health and health["ok"]),
         "url": url,
         "port": config["port"],
+        "httpsPort": https_port,
         "health": health,
         "agent": agent,
         "snippets": remote_snippets(config),
         "note": ("Devices on your tailnet can now connect. Print the token with `remctl mcp token` and the commands with `remctl mcp config --format tailscale`."
                  if health and health["ok"] else "The endpoint did not become healthy. Check `remctl mcp status` before connecting devices."),
     }
+    if moving and not result["ok"]:
+        keep_old_address()
+        result["error"] = f"The endpoint did not become healthy, so RemCTL still uses port {old_https_port}."
+    elif moving:
+        old = tailscale_serve_mount(https_port=old_https_port, serve=serve)
+        if old and old["proxy"] == f"http://127.0.0.1:{saved.get('port', HTTP_DEFAULT_PORT)}" \
+                and not tailscale_serve_disable(https_port=old_https_port, runner=runner)["ok"]:
+            result["warning"] = (f"The old address on port {old_https_port} may still work too. To remove it, run "
+                                 f"`tailscale serve --https={old_https_port} --set-path={TAILSCALE_MOUNT_PATH} off`.")
+    return result
 
 
 def remove_tailscale(*, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
-    serve = tailscale_serve_disable(runner=runner) if tailscale_binary() else {"ok": True, "note": "Tailscale not installed"}
-    agent = remove_http_agent(runner=runner)
     config = load_http_config()
+    https_port = tailscale_https_port(config)
+    if not tailscale_binary():
+        serve = {"ok": True, "note": "Tailscale not installed"}
+    elif config and config.get("tailscale"):
+        serve = tailscale_serve_disable(https_port=https_port, runner=runner)
+    else:
+        # Not set up, so /remctl is RemCTL's only if it points at its port.
+        mount = tailscale_serve_mount(runner=runner)
+        ours = mount and mount["proxy"] == f"http://127.0.0.1:{(config or {}).get('port', HTTP_DEFAULT_PORT)}"
+        serve = tailscale_serve_disable(runner=runner) if ours else {"ok": True, "note": "nothing was mounted"}
+    agent = remove_http_agent(runner=runner)
     if config and "tailscale" in config:
         config.pop("tailscale", None)
         save_http_config(config)
@@ -3808,12 +3903,15 @@ def tailscale_overview(*, runner: Callable[..., Any] | None = None) -> dict[str,
         "configured": bool(config and config.get("tailscale")),
         "url": tailscale_url(config) if config else None,
         "port": config.get("port") if config else None,
+        "httpsPort": tailscale_https_port(config),
     }
     if config and config.get("tailscale"):
         agent = http_agent_status(runner=runner)
-        mount = tailscale_serve_mount(runner=runner) if status["installed"] else None
+        serve = tailscale_serve_status(runner=runner) if status["installed"] else {}
+        mount = tailscale_serve_mount(https_port=overview["httpsPort"], serve=serve)
         health = http_health(config)
         overview.update(agentRunning=agent["running"], served=mount is not None, healthy=health["ok"],
+                        funnel=tailscale_funnel_on(overview["httpsPort"], serve),
                         active=agent["running"] and mount is not None and health["ok"],
                         agentInterpreterProblem=agent.get("interpreterProblem"))
     return overview
