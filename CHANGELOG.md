@@ -7,6 +7,8 @@
 - The protected Python's links are now readable by every account, whatever the copy leaves them at. 2.13.0's links already were; this makes sure a future build can't install them at the administrator dialog's 0700, which standard accounts can't read.
 - If Tailscale doesn't say what it serves, `remctl mcp install tailscale` stops and changes nothing, and uninstalling leaves `/remctl` alone. Before, RemCTL took no answer to mean nothing was shared, and could replace another tool's address. An address that points at RemCTL's default port no longer counts as RemCTL's when RemCTL uses another port.
 - If you changed RemCTL's local port and a Tailscale repair then failed, RemCTL lost track of its own address: the next repair refused, and uninstalling left the address. It now remembers the address until the repair works.
+- A shared folder at `/remctl/` on your tailnet now counts as taken. Tailscale stores a folder with a slash at the end and replaces it when `/remctl` is set, so `remctl mcp install tailscale` could replace it.
+- When an all-day reminder can't be created or edited, the error now gives remctl-bridge's own reason, such as "List VM Check is not in iCloud Reminders". Before, it said all-day dates need remctl-bridge, even with the bridge installed.
 
 ## 2.13.0 — 2026-12-28
 

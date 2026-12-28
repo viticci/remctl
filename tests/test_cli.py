@@ -356,6 +356,37 @@ class CliTests(unittest.TestCase):
         self.assertEqual(payload["due"], self.remctl.parse_due("today").isoformat())
         self.assertTrue(payload["allDay"])
 
+    def test_all_day_add_gives_the_bridges_reason_when_it_refuses(self):
+        # Seen on a Mac without iCloud: the bridge ran and refused the local list,
+        # but the error said the bridge was missing.
+        reason = "List VM Check is not in iCloud Reminders; RemCTL does not write non-iCloud Reminders accounts"
+        refused = self._bridge_result({"status": "error", "message": reason}, returncode=1)
+        for json_mode in (False, True):
+            with self.subTest(json=json_mode):
+                args = SimpleNamespace(
+                    title="Pack", list="VM Check", list_id=None, notes=None, due="today",
+                    priority=None, flag=False, tags=None, url=None, recurrence=None, alarm=None,
+                    private=False, private_metadata=False, grocery=False, json=json_mode,
+                )
+                with (
+                    mock.patch.object(self.remctl, "bridge_available", return_value=True),
+                    mock.patch.object(self.remctl, "bridge_call_result", return_value=refused),
+                    mock.patch.object(self.remctl, "open_db", side_effect=self.remctl.RemindersDBUnavailable("no db")),
+                    mock.patch.object(self.remctl, "osa") as osa,
+                    contextlib.redirect_stdout(io.StringIO()),
+                    contextlib.redirect_stderr(io.StringIO()) as stderr,
+                ):
+                    with self.assertRaises(SystemExit):
+                        self.remctl.cmd_add(args)
+                osa.assert_not_called()
+                if json_mode:
+                    error = json.loads(stderr.getvalue())
+                    self.assertEqual(error["code"], "bridge_failed")
+                    self.assertIn(reason, error["message"])
+                else:
+                    self.assertIn(reason, stderr.getvalue())
+                    self.assertNotIn("require remctl-bridge", stderr.getvalue())
+
     def test_parse_recurrence_rejects_invalid_specs(self):
         self.assertEqual(
             self.remctl.parse_recurrence("weekly mon,wed"),
@@ -6803,6 +6834,29 @@ class CliTests(unittest.TestCase):
         bridge_call.assert_not_called()
         osa_try.assert_not_called()
         self.assertIn("all-day due date edits require remctl-bridge", stderr.getvalue())
+
+    def test_all_day_edit_gives_the_bridges_reason_when_it_refuses(self):
+        reminder = self._FAKE_REMINDER
+        args = SimpleNamespace(
+            id=1, json=True, title=None, notes=None, priority=None,
+            due="2026-06-21", url=None, recurrence=None, alarm=None,
+        )
+        refused = self._bridge_result({"status": "error", "message": "Save failed: store is read-only"}, returncode=1)
+        with (
+            mock.patch.object(self.remctl, "open_db", return_value=None),
+            mock.patch.object(self.remctl, "q_reminder", return_value=reminder),
+            mock.patch.object(self.remctl, "bridge_available", return_value=True),
+            mock.patch.object(self.remctl, "bridge_call_result", return_value=refused),
+            mock.patch.object(self.remctl, "osa_by_id_try") as osa_try,
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()) as stderr,
+        ):
+            with self.assertRaises(SystemExit):
+                self.remctl.cmd_edit(args)
+
+        osa_try.assert_not_called()
+        self.assertIn("Save failed: store is read-only", stderr.getvalue())
+        self.assertNotIn("require remctl-bridge", stderr.getvalue())
 
     def test_cmd_edit_due_date_carries_matching_absolute_alarm(self):
         from datetime import datetime

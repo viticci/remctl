@@ -3728,16 +3728,22 @@ def tailscale_funnel_on(https_port: int, serve: dict[str, Any]) -> bool:
 
 def tailscale_serve_mount(path: str = TAILSCALE_MOUNT_PATH, *, https_port: int = TAILSCALE_HTTPS_PORT, serve: dict[str, Any] | None = None,
                           runner: Callable[..., Any] | None = None) -> dict[str, Any] | None:
-    """The proxy target currently mounted at `path` on the tailnet's HTTPS port, or None."""
+    """What is mounted at `path` on the tailnet's HTTPS port, or None when the path is free.
+
+    A folder or text has no proxy, so it never counts as RemCTL's. Tailscale keeps
+    a folder as `path` with a slash at the end, and replaces it when `path` is set
+    without one, so both spellings count.
+    """
 
     serve = (tailscale_serve_status(runner=runner) or {}) if serve is None else serve
     for site, entry in (serve.get("Web") or {}).items():
         if not str(site).endswith(f":{https_port}"):
             continue
         handlers = entry.get("Handlers") if isinstance(entry, dict) else None
-        if isinstance(handlers, dict) and path in handlers:
-            handler = handlers[path]
-            return {"site": site, "path": path, "proxy": handler.get("Proxy") if isinstance(handler, dict) else None}
+        for spelling in (path, path + "/"):
+            if isinstance(handlers, dict) and spelling in handlers:
+                handler = handlers[spelling]
+                return {"site": site, "path": spelling, "proxy": handler.get("Proxy") if isinstance(handler, dict) else None}
     return None
 
 

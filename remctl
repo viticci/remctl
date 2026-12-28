@@ -10172,9 +10172,16 @@ def cmd_add(a):
         return
 
     if dt and due_all_day:
-        message = "All-day due dates require remctl-bridge so Reminders can store date-only components."
+        # AppleScript can't store a date-only due, so there is no fallback. If
+        # the bridge ran and refused (a list outside iCloud, say), give its reason.
+        if bridge_result:
+            code = "bridge_failed"
+            message = f"remctl-bridge failed while trying to create the reminder: {bridge_failure_message(bridge_result)}"
+        else:
+            code = "bridge_required_for_all_day"
+            message = "All-day due dates require remctl-bridge so Reminders can store date-only components."
         if getattr(a, "json", False):
-            print(json.dumps({"status": "error", "code": "bridge_required_for_all_day", "message": message}), file=sys.stderr)
+            print(json.dumps({"status": "error", "code": code, "message": message}), file=sys.stderr)
         else:
             print(f"Error: {message}", file=sys.stderr)
         sys.exit(1)
@@ -10966,6 +10973,9 @@ def cmd_edit(a):
             or clear_alarm
             or parsed_alarm
             or wants_private
+            # No AppleScript fallback for these either; say why the bridge refused.
+            or carry_absolute_alarm or clear_matching_absolute_alarm
+            or (dt is not None and due_all_day)
         )
     ):
         warn_if_nudged_due_stranded(r, nudge_succeeded, dt, due_all_day)
