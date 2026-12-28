@@ -3782,6 +3782,13 @@ def tailscale_url(config: dict[str, Any]) -> str | None:
     return f"https://{tailscale['hostname']}{suffix}{tailscale.get('path') or TAILSCALE_MOUNT_PATH}"
 
 
+def tailscale_route_is_ours(mount: dict[str, Any], config: dict[str, Any] | None) -> bool:
+    """Whether a route points at RemCTL: the local port in the config, or the default one if that was changed later."""
+
+    ports = {(config or {}).get("port", HTTP_DEFAULT_PORT), HTTP_DEFAULT_PORT}
+    return mount["proxy"] in {f"http://127.0.0.1:{port}" for port in ports}
+
+
 def install_tailscale(cli_path: Path, *, port: int | None = None, https_port: int | None = None, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
     """Expose the MCP server to the tailnet: token, LaunchAgent, and `tailscale serve`.
 
@@ -3814,7 +3821,7 @@ def install_tailscale(cli_path: Path, *, port: int | None = None, https_port: in
             "Choose another port with --https-port, or turn Funnel off for that port, then rerun.")}
     target = f"http://127.0.0.1:{port or saved.get('port', HTTP_DEFAULT_PORT)}"
     mount = tailscale_serve_mount(https_port=https_port, serve=serve)
-    if mount and mount["proxy"] != target and not (configured and not moving):
+    if mount and mount["proxy"] != target and not tailscale_route_is_ours(mount, saved):
         return {"client": "tailscale", "ok": False, "error": (
             f"Something else is already served at {TAILSCALE_MOUNT_PATH} on port {https_port}, so nothing was changed. Choose another port with --https-port, or clear it with "
             f"`tailscale serve --https={https_port} --set-path={TAILSCALE_MOUNT_PATH} off`, then rerun.")}
@@ -3863,7 +3870,7 @@ def install_tailscale(cli_path: Path, *, port: int | None = None, https_port: in
         result["error"] = f"The endpoint did not become healthy, so RemCTL still uses port {old_https_port}."
     elif moving:
         old = tailscale_serve_mount(https_port=old_https_port, serve=serve)
-        if old and old["proxy"] == f"http://127.0.0.1:{saved.get('port', HTTP_DEFAULT_PORT)}" \
+        if old and tailscale_route_is_ours(old, saved) \
                 and not tailscale_serve_disable(https_port=old_https_port, runner=runner)["ok"]:
             result["warning"] = (f"The old address on port {old_https_port} may still work too. To remove it, run "
                                  f"`tailscale serve --https={old_https_port} --set-path={TAILSCALE_MOUNT_PATH} off`.")
@@ -3875,13 +3882,14 @@ def remove_tailscale(*, runner: Callable[..., Any] | None = None) -> dict[str, A
     https_port = tailscale_https_port(config)
     if not tailscale_binary():
         serve = {"ok": True, "note": "Tailscale not installed"}
-    elif config and config.get("tailscale"):
-        serve = tailscale_serve_disable(https_port=https_port, runner=runner)
     else:
-        # Not set up, so /remctl is RemCTL's only if it points at its port.
-        mount = tailscale_serve_mount(runner=runner)
-        ours = mount and mount["proxy"] == f"http://127.0.0.1:{(config or {}).get('port', HTTP_DEFAULT_PORT)}"
-        serve = tailscale_serve_disable(runner=runner) if ours else {"ok": True, "note": "nothing was mounted"}
+        mount = tailscale_serve_mount(https_port=https_port, runner=runner)
+        if mount and not tailscale_route_is_ours(mount, config):
+            serve = {"ok": True, "note": f"{TAILSCALE_MOUNT_PATH} on port {https_port} belongs to something else, so it was left alone"}
+        elif mount or (config and config.get("tailscale")):
+            serve = tailscale_serve_disable(https_port=https_port, runner=runner)
+        else:
+            serve = {"ok": True, "note": "nothing was mounted"}
     agent = remove_http_agent(runner=runner)
     if config and "tailscale" in config:
         config.pop("tailscale", None)

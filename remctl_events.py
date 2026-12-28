@@ -178,7 +178,7 @@ def occurrence(name, item, old, changed, now):
         data["url"] = item["deepLink"]
     if old:
         data["previous"] = summary(old)
-    # Reminders has no event IDs, so each delivery gets a random one. It is also the webhook-id, as OpenAI's guide requires.
+    # Reminders has no event IDs, so each delivery gets a random one.
     return {"eventId": "evt_" + uuid.uuid4().hex, "name": name, "timestamp": iso(now), "data": data, "cursor": None}
 
 
@@ -317,8 +317,9 @@ class EventService:
     def dispatch(self, method, params, owner, *, final=False):
         """Run one events/* request. `final` is for clients of the final spec (SEP-3415).
 
-        Draft clients, such as ChatGPT, keep the draft's error numbers and an
-        unsubscribe that succeeds when there is nothing to remove.
+        Draft clients, such as ChatGPT, keep the draft's error numbers, a webhook-id
+        equal to the eventId, and an unsubscribe that succeeds when there is nothing
+        to remove.
         """
         try:
             return self._dispatch(method, params, owner, final)
@@ -349,7 +350,7 @@ class EventService:
         expires = now + min(ttl if ttl is not None else 86400000, 7 * 86400000) / 1000
         record = {"id": identifier, "owner": owner, "name": params["name"], "arguments": args,
                   "url": delivery["url"], "secret": delivery["secret"], "expires": expires,
-                  "active": True, "lastError": None, "lastDeliveryAt": None, "created": now}
+                  "active": True, "lastError": None, "lastDeliveryAt": None, "created": now, "final": final}
         with self.db() as db:
             oldrow = db.execute("SELECT value FROM subscriptions WHERE id=?", (identifier,)).fetchone()
             if db.execute("SELECT count(*) FROM subscriptions WHERE owner=?", (owner,)).fetchone()[0] >= 64 and not oldrow:
@@ -430,6 +431,9 @@ class EventService:
                         record.update(active=False, lastError="queue_full")
                     else:
                         for event in events:
+                            # The final spec wants a webhook-id that isn't derived from eventId. The draft and
+                            # OpenAI's guide want them equal, and so do subscriptions saved before 2.13.0.
+                            if record.get("final"): event["webhookId"] = "msg_" + uuid.uuid4().hex
                             db.execute("INSERT INTO outbox(subscription,event,next) VALUES(?,?,?)", (record["id"], canonical(event), now))
                         deleted = set(record["snapshot"].get("deleted", [])) | ({i["id"] for i in record["snapshot"]["items"]} - {i["id"] for i in fresh["items"]})
                         record["snapshot"] = {**fresh, "deleted": sorted(deleted)[-10000:]}
@@ -452,9 +456,10 @@ class EventService:
             subscription = json.loads(row[0])
             if not subscription["active"] or subscription["expires"] <= now or not self.authorized(subscription["owner"]): continue
             event = json.loads(job["event"])
-            body = job["event"].encode()
+            webhook_id = event.pop("webhookId", event["eventId"])
+            body = canonical(event).encode()
             try:
-                status, _ = (413, b"") if len(body) > 262144 else self.post(subscription["url"], body, signed_headers(event["eventId"], subscription, body, now))
+                status, _ = (413, b"") if len(body) > 262144 else self.post(subscription["url"], body, signed_headers(webhook_id, subscription, body, now))
                 reason = None if 200 <= status < 300 else ("http_5xx" if status >= 500 else "http_4xx")
             except EventError as exc: status, reason = 0, (exc.data or {}).get("reason", "connection_refused")
             attempts = job["attempts"] + 1
@@ -479,7 +484,7 @@ class EventService:
                 value["destination"] = urlsplit(record["url"]).hostname
                 value["pending"] = db.execute("SELECT count(*) FROM outbox WHERE subscription=? AND status='pending'", (record["id"],)).fetchone()[0]
                 subscriptions.append(value)
-            recent = [json.loads(row[0]) | {"delivery": row[1], "attempts": row[2]} for row in db.execute(
+            recent = [{k: v for k, v in json.loads(row[0]).items() if k != "webhookId"} | {"delivery": row[1], "attempts": row[2]} for row in db.execute(
                 "SELECT o.event,o.status,o.attempts FROM outbox o JOIN subscriptions s ON o.subscription=s.id WHERE s.owner=? ORDER BY o.id DESC LIMIT 30", (owner,))]
             state = dict(db.execute("SELECT key,value FROM state WHERE key IN ('last_scan','worker_error')"))
         return {"subscriptions": subscriptions, "recent": recent, "events": catalog(), **state}

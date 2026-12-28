@@ -90,6 +90,20 @@ class EventTests(unittest.TestCase):
         self.assertNotEqual(first[2]["webhook-signature"],second[2]["webhook-signature"])
         self.assertEqual(restarted.status("alice")["recent"][0]["delivery"],"delivered")
 
+    def test_webhook_id_follows_the_spec_each_client_was_written_for(self):
+        # The final spec forbids a webhook-id taken from the eventId; the draft and OpenAI's guide want them equal.
+        for final in (True,False):
+            with self.subTest(final=final):
+                self.service.dispatch("events/subscribe",self.params,"alice",final=final)
+                self.snapshot["items"][0]["title"]="final" if final else "draft"
+                self.code=503;self.now+=10;self.service.tick();first=self.requests[-1]
+                self.code=200;self.now+=60;self.service.tick();retry=self.requests[-1]
+                body,identifier=json.loads(retry[1]),retry[2]["webhook-id"]
+                self.assertEqual((first[1],first[2]["webhook-id"]),(retry[1],identifier))
+                self.assertEqual(identifier.startswith("msg_"),final)
+                self.assertEqual(identifier==body["eventId"],not final)
+                self.assertNotIn("webhookId",body)
+
     def test_filter_miss_no_delivery_and_no_replay(self):
         self.subscribe(arguments={"tags":["other"]})
         self.snapshot["items"][0]["title"]="Changed";self.now+=5;self.service.tick()
