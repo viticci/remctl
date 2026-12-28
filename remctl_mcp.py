@@ -3947,7 +3947,9 @@ def tailscale_overview(*, runner: Callable[..., Any] | None = None) -> dict[str,
         # Served means the address reaches RemCTL's current port, not just that something is there.
         served = bool(mount) and mount["proxy"] == f"http://127.0.0.1:{config.get('port', HTTP_DEFAULT_PORT)}"
         health = http_health(config)
-        overview.update(agentRunning=agent["running"], served=served, healthy=health["ok"],
+        # Another tool's route or folder, which a plain repair refuses to replace.
+        occupied = bool(mount) and not served and not tailscale_route_is_ours(mount, config)
+        overview.update(agentRunning=agent["running"], served=served, occupied=occupied, healthy=health["ok"],
                         funnel=tailscale_funnel_on(overview["httpsPort"], serve),
                         active=agent["running"] and served and health["ok"],
                         agentInterpreterProblem=agent.get("interpreterProblem"))

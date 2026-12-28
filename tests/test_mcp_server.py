@@ -1475,6 +1475,10 @@ class CliIntegrationTests(unittest.TestCase):
                 "serving at https://mac.example.ts.net/remctl, but the service starts a versioned Homebrew Python "
                 "that `brew upgrade` deletes; rerun `remctl mcp install tailscale`",
             )
+            self.assertEqual(
+                self.remctl.tailscale_state_text({**serving, "active": False, "occupied": True, "httpsPort": 443}),
+                "something else is served at /remctl on port 443; run `remctl doctor`",
+            )
 
     def test_status_reports_a_connected_app_whose_cli_is_not_on_path(self):
         # Claude Code and Codex install into ~/.local/bin, which GUI apps,
@@ -2027,6 +2031,12 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
                         self.assertFalse(remctl_mcp.tailscale_overview(runner=net.runner)["served"])
                     self.assertTrue(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
                 self.assertEqual(net.log, [])
+        # Status tells another tool's address, which a repair refuses, from RemCTL's on its old local port.
+        old_port = {**self.SAVED, "port": 7500, "tailscale": {**self.SAVED["tailscale"], "routePort": 7400}}
+        for route, occupied in (("http://127.0.0.1:9999", True), ("http://127.0.0.1:7400", False)):
+            net = self.tailnet(saved=old_port, routes={443: route})
+            overview = remctl_mcp.tailscale_overview(runner=net.runner)
+            self.assertEqual((overview["served"], overview["occupied"]), (False, occupied))
         # Moving to another port leaves the old address alone too.
         net = self.tailnet(saved=self.SAVED)
         with mock.patch.object(remctl_mcp, "tailscale_serve_status", return_value=both):

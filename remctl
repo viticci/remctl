@@ -14344,13 +14344,21 @@ def gather_doctor_checks(capability_host=None):
                 f"Tailscale Funnel is on for port {tailscale.get('httpsPort')}, so RemCTL's endpoint is on the public internet, with only its token in front",
                 "Turn Funnel off for that port (`tailscale funnel status` shows it), or run `remctl mcp install tailscale --https-port PORT` with another port.",
             )
+        elif tailscale.get("configured") and tailscale.get("occupied"):
+            port = tailscale.get("httpsPort")
+            add(
+                "mcp_tailscale",
+                "warn",
+                f"Something else is served at /remctl on Tailscale port {port}, so the tailnet address doesn't reach RemCTL",
+                f"Run `remctl mcp install tailscale --https-port PORT` with another port, or remove the other one with `tailscale serve --https={port} --set-path=/remctl off`.",
+            )
         elif tailscale.get("configured") and not tailscale.get("active"):
             add(
                 "mcp_tailscale",
                 "warn",
                 "Tailnet endpoint is configured but not serving"
                 + ("" if tailscale.get("agentRunning") else " (service not running)")
-                + ("" if tailscale.get("served") else " (tailscale serve mount missing)"),
+                + ("" if tailscale.get("served") else " (the Tailscale address doesn't point at RemCTL's port)"),
                 "Run `remctl mcp install tailscale` to repair, or `remctl mcp uninstall tailscale` to turn it off.",
             )
         elif tailscale.get("configured") and tailscale.get("agentInterpreterProblem"):
@@ -15047,6 +15055,8 @@ def tailscale_state_text(ts):
             return C.yellow(f"serving at {ts.get('url')}, but the service {reason}; rerun `remctl mcp install tailscale`")
         if ts.get("active"):
             return C.green(f"serving at {ts.get('url')}")
+        if ts.get("occupied"):
+            return C.yellow(f"something else is served at /remctl on port {ts.get('httpsPort')}; run `remctl doctor`")
         return C.yellow("configured but not running; run `remctl mcp install tailscale` to repair")
     if not ts.get("running"):
         return C.yellow("Tailscale is not connected; open Tailscale and sign in")
@@ -15176,6 +15186,9 @@ def offer_tailscale(cli_path, ts, *, interactive=True):
         if ts.get("active"):
             onboarding_line("ok", f"Already serving at {ts.get('url')}")
             onboarding_line("info", "Commands for another device: remctl mcp config --format tailscale")
+        elif ts.get("occupied"):
+            onboarding_line("warn", f"Something else is served at /remctl on port {ts.get('httpsPort')}",
+                            fix="remctl mcp install tailscale --https-port PORT   # another port")
         else:
             onboarding_line("warn", "Set up earlier, but not serving right now", fix="remctl mcp install tailscale   # repair")
         return None

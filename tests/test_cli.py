@@ -5683,6 +5683,12 @@ class CliTests(unittest.TestCase):
         )
         self.assertIn("remctl mcp install tailscale", by_name["mcp_tailscale"]["fix"])
 
+        # Another tool's address: a plain repair would refuse, so the fix names another port.
+        occupied = {"configured": True, "active": False, "occupied": True, "httpsPort": 443}
+        check = doctor([current], occupied)["mcp_tailscale"]
+        self.assertIn("Something else is served at /remctl on Tailscale port 443", check["detail"])
+        self.assertIn("--https-port PORT", check["fix"])
+
         # An app that has RemCTL turned off is named even when another app needs a repair.
         off = {"name": "Antigravity", "installed": True, "configured": True, "current": True, "disabled": True}
         self.assertEqual(doctor([off], {})["mcp_clients"]["detail"],
