@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- The protected Python's links are now readable by every account, whatever the copy leaves them at. 2.13.0's links already were; this makes sure a future build can't install them at the administrator dialog's 0700, which standard accounts can't read.
+- If Tailscale doesn't say what it serves, `remctl mcp install tailscale` stops and changes nothing, and uninstalling leaves `/remctl` alone. Before, RemCTL took no answer to mean nothing was shared, and could replace another tool's address.
+- If you changed RemCTL's local port and a Tailscale repair then failed, RemCTL lost track of its own address: the next repair refused, and uninstalling left the address. It now remembers the address until the repair works.
+
 ## 2.13.0 — 2026-12-28
 
 ### New

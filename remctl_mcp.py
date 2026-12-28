@@ -3703,20 +3703,21 @@ def tailscale_status(*, runner: Callable[..., Any] | None = None) -> dict[str, A
     return status
 
 
-def tailscale_serve_status(*, runner: Callable[..., Any] | None = None) -> dict[str, Any]:
-    """What `tailscale serve status --json` reports, or {} when it can't be read."""
+def tailscale_serve_status(*, runner: Callable[..., Any] | None = None) -> dict[str, Any] | None:
+    """What `tailscale serve status --json` reports, or None when Tailscale gives no answer.
+
+    Tailscale answers `{}` when it serves nothing, so None never means "free".
+    """
 
     binary = tailscale_binary()
     if not binary:
-        return {}
-    result = _run([binary, "serve", "status", "--json"], timeout=15, runner=runner, env=tailscale_env())
-    if result.returncode != 0 or not result.stdout.strip():
-        return {}
+        return None
     try:
-        payload = json.loads(result.stdout)
-    except ValueError:
-        return {}
-    return payload if isinstance(payload, dict) else {}
+        result = _run([binary, "serve", "status", "--json"], timeout=15, runner=runner, env=tailscale_env())
+        payload = json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def tailscale_funnel_on(https_port: int, serve: dict[str, Any]) -> bool:
@@ -3729,7 +3730,7 @@ def tailscale_serve_mount(path: str = TAILSCALE_MOUNT_PATH, *, https_port: int =
                           runner: Callable[..., Any] | None = None) -> dict[str, Any] | None:
     """The proxy target currently mounted at `path` on the tailnet's HTTPS port, or None."""
 
-    serve = tailscale_serve_status(runner=runner) if serve is None else serve
+    serve = (tailscale_serve_status(runner=runner) or {}) if serve is None else serve
     for site, entry in (serve.get("Web") or {}).items():
         if not str(site).endswith(f":{https_port}"):
             continue
@@ -3819,6 +3820,10 @@ def install_tailscale(cli_path: Path, *, port: int | None = None, https_port: in
     https_port = https_port or old_https_port
     moving = configured and https_port != old_https_port
     serve = tailscale_serve_status(runner=runner)
+    if serve is None:
+        return {"client": "tailscale", "ok": False, "error": (
+            "Tailscale didn't say what it already serves, so RemCTL can't tell whether the address is free, and nothing was changed. "
+            "Check that Tailscale is running and `tailscale serve status` works, then rerun.")}
     if tailscale_funnel_on(https_port, serve):
         return {"client": "tailscale", "ok": False, "error": (
             f"Tailscale Funnel is on for port {https_port}, so whatever is served there is on the public internet. RemCTL serves only to your own "
@@ -3831,9 +3836,13 @@ def install_tailscale(cli_path: Path, *, port: int | None = None, https_port: in
             f"Something else is already served at {TAILSCALE_MOUNT_PATH} on port {https_port}, so nothing was changed. Choose another port with --https-port, or clear it with "
             f"`tailscale serve --https={https_port} --set-path={TAILSCALE_MOUNT_PATH} off`, then rerun.")}
     config = ensure_http_config(port=port)
+    route_port = (config.get("tailscale") or {}).get("routePort")
     config["tailscale"] = {"hostname": status["hostname"], "ips": status["ips"], "path": TAILSCALE_MOUNT_PATH}
     if https_port != TAILSCALE_HTTPS_PORT:
         config["tailscale"]["httpsPort"] = https_port
+    if route_port is not None:
+        # Until the route points at the new port, keep the old one so a retry or an uninstall still finds it.
+        config["tailscale"]["routePort"] = route_port
     save_http_config(config)
 
     def keep_old_address() -> None:
@@ -3851,6 +3860,8 @@ def install_tailscale(cli_path: Path, *, port: int | None = None, https_port: in
     if not enabled["ok"]:
         keep_old_address()
         return {"client": "tailscale", "ok": False, "error": enabled["error"], "agent": agent}
+    if config["tailscale"].pop("routePort", None) is not None:
+        save_http_config(config)
     url = tailscale_url(config)
     health = None
     for _ in range(20):
@@ -3887,8 +3898,12 @@ def remove_tailscale(*, runner: Callable[..., Any] | None = None) -> dict[str, A
     https_port = tailscale_https_port(config)
     if not tailscale_binary():
         serve = {"ok": True, "note": "Tailscale not installed"}
+    elif (current := tailscale_serve_status(runner=runner)) is None:
+        serve = {"ok": False, "error": (
+            f"Tailscale didn't say what it serves, so RemCTL left {TAILSCALE_MOUNT_PATH} on port {https_port} alone. If `tailscale serve status` shows it "
+            f"pointing at RemCTL, remove it with `tailscale serve --https={https_port} --set-path={TAILSCALE_MOUNT_PATH} off`.")}
     else:
-        mount = tailscale_serve_mount(https_port=https_port, runner=runner)
+        mount = tailscale_serve_mount(https_port=https_port, serve=current)
         if mount and not tailscale_route_is_ours(mount, config):
             serve = {"ok": True, "note": f"{TAILSCALE_MOUNT_PATH} on port {https_port} belongs to something else, so it was left alone"}
         elif mount or (config and config.get("tailscale")):
@@ -3920,7 +3935,7 @@ def tailscale_overview(*, runner: Callable[..., Any] | None = None) -> dict[str,
     }
     if config and config.get("tailscale"):
         agent = http_agent_status(runner=runner)
-        serve = tailscale_serve_status(runner=runner) if status["installed"] else {}
+        serve = (tailscale_serve_status(runner=runner) if status["installed"] else None) or {}
         mount = tailscale_serve_mount(https_port=overview["httpsPort"], serve=serve)
         health = http_health(config)
         overview.update(agentRunning=agent["running"], served=mount is not None, healthy=health["ok"],

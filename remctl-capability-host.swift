@@ -200,9 +200,12 @@ private func installPackagedPython(host: VerifiedHost) throws {
     for (name, entry) in entries {
         let path = staging.appendingPathComponent(name).path
         guard lchown(path, 0, 0) == 0 else { throw NSError(domain: "RemCTL", code: 65) }
-        if entry["type"] as? String != "symlink" {
-            let permissions = entry["type"] as? String == "directory" ? 0o755 : ((entry["executable"] as? Bool == true) ? 0o755 : 0o644)
-            guard chmod(path, mode_t(permissions)) == 0 else { throw NSError(domain: "RemCTL", code: 65) }
+        // Links too, without following them: macOS checks a link's own mode when
+        // another user reads it, and a copy can leave a link at the umask's 0700.
+        let type = entry["type"] as? String
+        let permissions = type == "file" && entry["executable"] as? Bool != true ? 0o644 : 0o755
+        guard fchmodat(AT_FDCWD, path, mode_t(permissions), type == "symlink" ? AT_SYMLINK_NOFOLLOW : 0) == 0 else {
+            throw NSError(domain: "RemCTL", code: 65)
         }
     }
     // Verify the copied bytes, including symlink containment, before publication.

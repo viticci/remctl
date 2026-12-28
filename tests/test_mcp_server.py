@@ -1921,6 +1921,8 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
         """A pretend tailnet: `tailscale serve` changes `routes` ({port: target}), and the config is a dict."""
         host, routes, log = "mac.example.ts.net", dict(routes or {}), []
         store = {"config": json.loads(json.dumps(saved))}
+        # Tests change these: a port where `tailscale serve` fails, or a serve status that doesn't answer.
+        state = {"fail_port": fail_port, "silent": None}
 
         def runner(argv, **kwargs):
             reply = lambda code=0, out="": subprocess.CompletedProcess(argv, code, out, "" if not code else "serve failed")
@@ -1929,13 +1931,17 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
             if argv[1:] == ["status", "--json"]:
                 return reply(out=json.dumps({"BackendState": "Running", "Self": {"DNSName": host + ".", "TailscaleIPs": ["100.1.2.3"]}, "CertDomains": [host]}))
             if argv[1:3] == ["serve", "status"]:
+                if state["silent"] == "timeout":
+                    raise subprocess.TimeoutExpired(argv, 15)
+                if state["silent"]:
+                    return reply(1)
                 return reply(out=json.dumps({"Web": {f"{host}:{p}": {"Handlers": {"/remctl": {"Proxy": t}}} for p, t in routes.items()},
                                              "AllowFunnel": {f"{host}:{p}": True for p in funnel}}))
             port = int(next(a for a in argv if a.startswith("--https=")).split("=")[1])
             log.append(("off" if argv[-1] == "off" else "on", port))
             if argv[-1] == "off":
                 routes.pop(port, None)
-            elif port == fail_port:
+            elif port == state["fail_port"]:
                 return reply(1)
             else:
                 routes[port] = argv[-1]
@@ -1959,7 +1965,7 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         install = lambda **kwargs: remctl_mcp.install_tailscale(Path("/x"), runner=runner, **kwargs)
-        return SimpleNamespace(install=install, runner=runner, routes=routes, log=log, store=store)
+        return SimpleNamespace(install=install, runner=runner, routes=routes, log=log, store=store, state=state)
 
     OURS = "http://127.0.0.1:7362"
     SAVED = {"token": "t", "port": 7362, "tailscale": {"hostname": "mac.example.ts.net", "ips": [], "path": "/remctl"}}
@@ -2021,6 +2027,30 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
         net = self.tailnet(saved=changed, routes={443: old})
         self.assertTrue(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
         self.assertEqual(net.routes, {})
+        # A repair that fails still knows the old route, for the retry and for an uninstall.
+        net = self.tailnet(saved=changed, routes={443: old}, fail_port=443)
+        self.assertFalse(net.install()["ok"])
+        self.assertEqual(net.store["config"]["tailscale"]["routePort"], 7400)
+        self.assertTrue(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
+        self.assertEqual(net.routes, {})
+        net = self.tailnet(saved=changed, routes={443: old}, fail_port=443)
+        self.assertFalse(net.install()["ok"])
+        net.state["fail_port"] = None
+        self.assertTrue(net.install()["ok"])
+        self.assertEqual(net.routes, {443: new})
+
+    def test_no_answer_from_tailscale_changes_nothing(self):
+        # Tailscale answers {} when it serves nothing, so no answer at all is no reason to think the path is free.
+        for silent in ("error", "timeout"):
+            with self.subTest(silent=silent):
+                net = self.tailnet(saved=self.SAVED, routes={443: "http://127.0.0.1:9999"})
+                net.state["silent"] = silent
+                self.assertIn("didn't say", net.install()["error"])
+                self.assertFalse(remctl_mcp.tailscale_overview(runner=net.runner)["served"])
+                removed = remctl_mcp.remove_tailscale(runner=net.runner)
+                self.assertFalse(removed["ok"])
+                self.assertIn("left /remctl on port 443 alone", removed["serve"]["error"])
+                self.assertEqual((net.log, net.routes), ([], {443: "http://127.0.0.1:9999"}))
 
     def test_tailscale_commands_run_as_the_cli_without_a_terminal(self):
         # The binary inside Tailscale.app acts as the CLI only when TERM or

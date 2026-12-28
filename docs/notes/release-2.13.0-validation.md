@@ -69,3 +69,9 @@ The protected runtime ID is still `fbf1087a4a16296673314590202c7958ca2acd63a8515
 ## Publication
 
 The `v2.13.0` tag points to the build commit `bf6ee90`. The [public release](https://github.com/viticci/remctl/releases/tag/v2.13.0) is the latest release, and its disk image, downloaded through the `latest` URL without signing in, is byte-for-byte the installed one.
+
+## After publication: the protected Python's links
+
+MailCTL found that the administrator dialog runs with umask 077, which left its Python's links at 0700 for a standard account. Checked for RemCTL with the public 2.13.0 disk image, as a first install from a standard account through the real dialog, in a macOS 26.5.2 guest. All six links in `/Library/RemCTL/Python/fbf1087a…` were `lrwxr-xr-x`. The host ran, `doctor` reported no failures, and after `onboard` the account created and read a reminder.
+
+2.13.0 is safe because its app ships 0755 links and the copy keeps their modes. When the links in the app were set to 0700 on purpose, 2.13.0's host installed them at 0700, and the standard account's check failed with "python3 couldn't be opened because you don't have permission to view it". From `main`, the host sets every link to 0755 itself, and the same check passes.
