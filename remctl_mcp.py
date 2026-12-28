@@ -3787,11 +3787,10 @@ def tailscale_url(config: dict[str, Any]) -> str | None:
 
 
 def tailscale_route_is_ours(mount: dict[str, Any], config: dict[str, Any] | None) -> bool:
-    """Whether a route points at RemCTL: its local port, the one it had when the route was made, or the default
-    (before 2.13.0, a port changed later wasn't recorded)."""
+    """Whether a route points at RemCTL: its local port, or the one it had when the route was made."""
 
     config = config or {}
-    ports = {config.get("port"), (config.get("tailscale") or {}).get("routePort"), HTTP_DEFAULT_PORT}
+    ports = {config.get("port", HTTP_DEFAULT_PORT), (config.get("tailscale") or {}).get("routePort")}
     return mount["proxy"] in {f"http://127.0.0.1:{port}" for port in ports}
 
 
@@ -3911,7 +3910,8 @@ def remove_tailscale(*, runner: Callable[..., Any] | None = None) -> dict[str, A
         else:
             serve = {"ok": True, "note": "nothing was mounted"}
     agent = remove_http_agent(runner=runner)
-    if config and "tailscale" in config:
+    # Keep the record while the route may still be there, so the next uninstall finds it.
+    if config and "tailscale" in config and serve["ok"]:
         config.pop("tailscale", None)
         save_http_config(config)
     return {"client": "tailscale", "ok": serve["ok"] and agent["ok"], "serve": serve, "agent": agent,

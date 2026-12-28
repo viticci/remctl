@@ -62,7 +62,7 @@ The protected runtime ID is still `fbf1087a4a16296673314590202c7958ca2acd63a8515
 
 ## Known gaps
 
-- If you changed a custom local port with `mcp serve --http --port`, and Tailscale then fails while RemCTL repairs the route, RemCTL stops recognising its old route. The next repair refuses and prints the command that clears it; an uninstall leaves the route.
+- If you changed a custom local port with `mcp serve --http --port`, and Tailscale then fails while RemCTL repairs the route, RemCTL stops recognising its old route. The next repair refuses and prints the command that clears it; an uninstall leaves the route. Fixed on `main` after the release.
 - `install.sh --dry-run` on a new Mac leaves three empty folders, and uninstalling leaves the zsh completion file. Both were so in 2.12.1.
 - No real ChatGPT or other client subscribed to events, and no real Tailscale route was moved to another port.
 

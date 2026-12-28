@@ -2002,7 +2002,11 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
         net = self.tailnet(saved=self.SAVED, routes={443: self.OURS}, funnel=(10000,))
         self.assertIn("Funnel", net.install(https_port=10000)["error"])
         self.assertEqual((net.log, net.store["config"]), ([], self.SAVED))
-        # Another tool's /remctl stays, whether or not RemCTL was set up on that port before.
+        # Another tool's /remctl stays, whether or not RemCTL was set up on that port before,
+        # also when it points at RemCTL's default port while RemCTL uses another one.
+        net = self.tailnet(saved={**self.SAVED, "port": 7500}, routes={443: self.OURS})
+        self.assertTrue(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
+        self.assertEqual((net.log, net.routes), ([], {443: self.OURS}))
         for saved in (None, self.SAVED):
             net = self.tailnet(saved=saved, routes={443: other})
             self.assertIn("Something else", net.install()["error"])
@@ -2051,6 +2055,15 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
                 self.assertFalse(removed["ok"])
                 self.assertIn("left /remctl on port 443 alone", removed["serve"]["error"])
                 self.assertEqual((net.log, net.routes), ([], {443: "http://127.0.0.1:9999"}))
+                # The record stays, so uninstalling again once Tailscale answers finishes the job.
+                self.assertEqual(net.store["config"]["tailscale"], self.SAVED["tailscale"])
+        net = self.tailnet(saved={**self.SAVED, "port": 7500, "tailscale": {**self.SAVED["tailscale"], "routePort": 7400}},
+                           routes={443: "http://127.0.0.1:7400"})
+        net.state["silent"] = "error"
+        self.assertFalse(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
+        net.state["silent"] = None
+        self.assertTrue(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
+        self.assertEqual(net.routes, {})
 
     def test_tailscale_commands_run_as_the_cli_without_a_terminal(self):
         # The binary inside Tailscale.app acts as the CLI only when TERM or
