@@ -3732,7 +3732,8 @@ def tailscale_serve_mount(path: str = TAILSCALE_MOUNT_PATH, *, https_port: int =
 
     A folder or text has no proxy, so it never counts as RemCTL's. Tailscale keeps
     a folder as `path` with a slash at the end, and replaces it when `path` is set
-    without one, so both spellings count.
+    without one, so both spellings count. The slash comes first: if both were
+    there, the folder keeps RemCTL from claiming or removing the address.
     """
 
     serve = (tailscale_serve_status(runner=runner) or {}) if serve is None else serve
@@ -3740,7 +3741,7 @@ def tailscale_serve_mount(path: str = TAILSCALE_MOUNT_PATH, *, https_port: int =
         if not str(site).endswith(f":{https_port}"):
             continue
         handlers = entry.get("Handlers") if isinstance(entry, dict) else None
-        for spelling in (path, path + "/"):
+        for spelling in (path + "/", path):
             if isinstance(handlers, dict) and spelling in handlers:
                 handler = handlers[spelling]
                 return {"site": site, "path": spelling, "proxy": handler.get("Proxy") if isinstance(handler, dict) else None}
@@ -3943,10 +3944,12 @@ def tailscale_overview(*, runner: Callable[..., Any] | None = None) -> dict[str,
         agent = http_agent_status(runner=runner)
         serve = (tailscale_serve_status(runner=runner) if status["installed"] else None) or {}
         mount = tailscale_serve_mount(https_port=overview["httpsPort"], serve=serve)
+        # Served means the address reaches RemCTL's current port, not just that something is there.
+        served = bool(mount) and mount["proxy"] == f"http://127.0.0.1:{config.get('port', HTTP_DEFAULT_PORT)}"
         health = http_health(config)
-        overview.update(agentRunning=agent["running"], served=mount is not None, healthy=health["ok"],
+        overview.update(agentRunning=agent["running"], served=served, healthy=health["ok"],
                         funnel=tailscale_funnel_on(overview["httpsPort"], serve),
-                        active=agent["running"] and mount is not None and health["ok"],
+                        active=agent["running"] and served and health["ok"],
                         agentInterpreterProblem=agent.get("interpreterProblem"))
     return overview
 

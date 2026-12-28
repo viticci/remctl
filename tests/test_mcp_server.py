@@ -2015,14 +2015,23 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
 
     def test_a_folder_at_remctl_with_a_slash_is_not_a_free_path(self):
         # Tailscale keeps a shared folder as "/remctl/" and replaces it when "/remctl" is set.
-        folder = {"Web": {"mac.example.ts.net:443": {"Handlers": {"/remctl/": {"Path": "/Users/x/Public"}}}}}
-        for saved in (None, self.SAVED):
-            with self.subTest(saved=bool(saved)):
+        folder = {"Path": "/Users/x/Public"}
+        alone = {"Web": {"mac.example.ts.net:443": {"Handlers": {"/remctl/": folder}}}}
+        both = {"Web": {"mac.example.ts.net:443": {"Handlers": {"/remctl": {"Proxy": self.OURS}, "/remctl/": folder}}}}
+        for saved, serve in ((None, alone), (self.SAVED, alone), (self.SAVED, both)):
+            with self.subTest(saved=bool(saved), both=serve is both):
                 net = self.tailnet(saved=saved)
-                with mock.patch.object(remctl_mcp, "tailscale_serve_status", return_value=folder):
+                with mock.patch.object(remctl_mcp, "tailscale_serve_status", return_value=serve):
                     self.assertIn("Something else", net.install()["error"])
+                    if saved:
+                        self.assertFalse(remctl_mcp.tailscale_overview(runner=net.runner)["served"])
                     self.assertTrue(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
                 self.assertEqual(net.log, [])
+        # Moving to another port leaves the old address alone too.
+        net = self.tailnet(saved=self.SAVED)
+        with mock.patch.object(remctl_mcp, "tailscale_serve_status", return_value=both):
+            self.assertTrue(net.install(https_port=8443)["ok"])
+        self.assertEqual(net.log, [("on", 8443)])
 
     def test_a_new_local_port_keeps_the_route_ours(self):
         old, new = "http://127.0.0.1:7400", "http://127.0.0.1:7500"
