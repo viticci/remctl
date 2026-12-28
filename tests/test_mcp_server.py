@@ -2002,10 +2002,23 @@ class HTTPConfigAndTailscaleTests(unittest.TestCase):
             self.assertIn("Something else", net.install()["error"])
             self.assertTrue(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
             self.assertEqual((net.log, net.routes), ([], {443: other}))
-        # Changing the local port moves RemCTL's own route.
-        net = self.tailnet(saved=self.SAVED, routes={443: self.OURS})
-        self.assertTrue(net.install(port=7400)["ok"])
-        self.assertEqual(net.routes, {443: "http://127.0.0.1:7400"})
+
+    def test_a_new_local_port_keeps_the_route_ours(self):
+        old, new = "http://127.0.0.1:7400", "http://127.0.0.1:7500"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "mcp-http.json"
+            remctl_mcp.save_http_config({**self.SAVED, "port": 7400}, path)
+            # `mcp serve --http --port 7500` changes the port in the config, not the route.
+            remctl_mcp.ensure_http_config(port=7450, path=path)
+            changed = remctl_mcp.ensure_http_config(port=7500, path=path)
+        net = self.tailnet(saved=changed, routes={443: old})
+        self.assertTrue(net.install()["ok"])
+        self.assertEqual(net.routes, {443: new})
+        self.assertNotIn("routePort", net.store["config"]["tailscale"])
+        net = self.tailnet(saved=changed, routes={443: old})
+        self.assertTrue(net.install(https_port=8443)["ok"])
+        self.assertEqual(net.routes, {8443: new})
+        net = self.tailnet(saved=changed, routes={443: old})
         self.assertTrue(remctl_mcp.remove_tailscale(runner=net.runner)["ok"])
         self.assertEqual(net.routes, {})
 

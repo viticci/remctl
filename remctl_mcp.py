@@ -3489,6 +3489,9 @@ def ensure_http_config(*, port: int | None = None, path: Path | None = None) -> 
         "createdAt": datetime.now().isoformat(timespec="seconds"),
     }
     if port is not None and config.get("port") != port:
+        if isinstance(config.get("tailscale"), dict):
+            # The Tailscale route still points at the old port until the next setup.
+            config["tailscale"].setdefault("routePort", config.get("port", HTTP_DEFAULT_PORT))
         config["port"] = port
     config.setdefault("host", "127.0.0.1")
     config.setdefault("port", HTTP_DEFAULT_PORT)
@@ -3783,9 +3786,11 @@ def tailscale_url(config: dict[str, Any]) -> str | None:
 
 
 def tailscale_route_is_ours(mount: dict[str, Any], config: dict[str, Any] | None) -> bool:
-    """Whether a route points at RemCTL: the local port in the config, or the default one if that was changed later."""
+    """Whether a route points at RemCTL: its local port, the one it had when the route was made, or the default
+    (before 2.13.0, a port changed later wasn't recorded)."""
 
-    ports = {(config or {}).get("port", HTTP_DEFAULT_PORT), HTTP_DEFAULT_PORT}
+    config = config or {}
+    ports = {config.get("port"), (config.get("tailscale") or {}).get("routePort"), HTTP_DEFAULT_PORT}
     return mount["proxy"] in {f"http://127.0.0.1:{port}" for port in ports}
 
 
